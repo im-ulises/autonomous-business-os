@@ -86,10 +86,10 @@ def readyz(db: Session = Depends(get_health_db)):
             SELECT count(*) FROM pg_class c
             JOIN pg_namespace n ON n.oid = c.relnamespace
             WHERE n.nspname='public'
-              AND c.relname IN ('evo_workspaces','evo_software_roadmaps','evo_company_memberships')
+              AND c.relname IN ('evo_workspaces','evo_software_roadmaps','evo_company_memberships','evo_project_memberships')
               AND c.relrowsecurity AND c.relforcerowsecurity
         """))
-        if tables != 3:
+        if tables != 4:
             raise RuntimeError("Required migrations or FORCE RLS missing")
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Database schema or RLS is not ready") from exc
@@ -206,6 +206,11 @@ def create_project(workspace_id: UUID, payload: ProjectIn, db: Session = Depends
     return project
 
 
+@app.get("/v1/workspaces/{workspace_id}/projects/{project_id}", response_model=ProjectOut)
+def get_project(workspace_id: UUID, project_id: UUID, db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
+    return project_for(db, workspace_id, project_id, actor)
+
+
 @app.patch("/v1/workspaces/{workspace_id}/projects/{project_id}", response_model=ProjectOut)
 def edit_project(workspace_id: UUID, project_id: UUID, payload: ProjectPatch, db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
     authorize(db, workspace_id, actor, write=True)
@@ -239,6 +244,11 @@ def create_task(workspace_id: UUID, payload: TaskIn, db: Session = Depends(get_d
     audit(db, workspace_id, actor, "create", "task", task.id)
     db.commit()
     return task
+
+
+@app.get("/v1/workspaces/{workspace_id}/tasks/{task_id}", response_model=TaskOut)
+def get_task(workspace_id: UUID, task_id: UUID, db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
+    return task_for(db, workspace_id, task_id, actor)
 
 
 @app.patch("/v1/workspaces/{workspace_id}/tasks/{task_id}", response_model=TaskOut)
