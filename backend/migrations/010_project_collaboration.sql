@@ -42,6 +42,51 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalo
     );
 $$;
 
+-- For SELECT policies on rows being INSERTed with RETURNING, do not look
+-- the new row up by ID: a STABLE helper can see only the statement snapshot.
+-- Authorize using the candidate row's workspace/company columns instead.
+CREATE OR REPLACE FUNCTION autonomous_os_internal.can_company_row(
+  p_company uuid, p_workspace uuid, p_write boolean)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $
+  SELECT p_workspace=NULLIF(current_setting('app.authorized_workspace',true),'')::uuid
+    AND EXISTS (
+      SELECT 1 FROM public.evo_memberships m
+      WHERE m.workspace_id=p_workspace
+        AND m.subject=current_setting('app.subject',true)
+        AND (
+          m.role='owner'
+          OR ((m.role <> 'viewer' OR NOT p_write) AND EXISTS (
+            SELECT 1 FROM public.evo_company_memberships g
+            WHERE g.company_id=p_company AND g.subject=m.subject
+              AND (g.role='editor' OR NOT p_write)
+          ))
+        )
+    );
+$;
+
+CREATE OR REPLACE FUNCTION autonomous_os_internal.can_project_row(
+  p_project uuid, p_company uuid, p_write boolean)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $
+  SELECT EXISTS (
+    SELECT 1 FROM public.evo_companies c
+    JOIN public.evo_memberships m ON m.workspace_id=c.workspace_id
+    WHERE c.id=p_company
+      AND c.workspace_id=NULLIF(current_setting('app.authorized_workspace',true),'')::uuid
+      AND m.subject=current_setting('app.subject',true)
+      AND (
+        m.role='owner'
+        OR ((m.role <> 'viewer' OR NOT p_write) AND (
+          EXISTS (SELECT 1 FROM public.evo_company_memberships cm
+                  WHERE cm.company_id=c.id AND cm.subject=m.subject
+                    AND (cm.role='editor' OR NOT p_write))
+          OR EXISTS (SELECT 1 FROM public.evo_project_memberships pm
+                     WHERE pm.project_id=p_project AND pm.subject=m.subject
+                       AND (pm.role='editor' OR NOT p_write))
+        ))
+      )
+  );
+$;
+
 CREATE OR REPLACE FUNCTION autonomous_os_internal.can_company(p_company uuid, p_write boolean)
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
   SELECT EXISTS (
@@ -125,21 +170,32 @@ CREATE TRIGGER evo_validate_project_share
 
 REVOKE ALL ON FUNCTION autonomous_os_internal.can_manage_workspace(uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION autonomous_os_internal.can_company(uuid,boolean) FROM PUBLIC;
+REVOKE ALL ON FUNCTION autonomous_os_internal.can_company_row(uuid,uuid,boolean) FROM PUBLIC;
+REVOKE ALL ON FUNCTION autonomous_os_internal.can_project_row(uuid,uuid,boolean) FROM PUBLIC;
 REVOKE ALL ON FUNCTION autonomous_os_internal.can_project(uuid,boolean) FROM PUBLIC;
 REVOKE ALL ON FUNCTION autonomous_os_internal.can_manage_shares(uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION autonomous_os_internal.validate_project_share() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION autonomous_os_internal.can_manage_workspace(uuid),
   autonomous_os_internal.can_company(uuid,boolean),
+  autonomous_os_internal.can_company_row(uuid,uuid,boolean),
+  autonomous_os_internal.can_project_row(uuid,uuid,boolean),
   autonomous_os_internal.can_project(uuid,boolean),
   autonomous_os_internal.can_manage_shares(uuid) TO autonomous_os_api;
 
 DROP POLICY IF EXISTS evo_api_project_share ON public.evo_project_memberships;
-DROP POLICY IF EXISTS evo_api_project_share ON public.evo_project_memberships;
-CREATE POLICY evo_api_project_share ON public.evo_project_memberships
-  FOR ALL TO autonomous_os_api
+DROP POLICY IF EXISTS evo_api_project_share_select ON public.evo_project_memberships;
+CREATE POLICY evo_api_project_share_select ON public.evo_project_memberships
+  FOR SELECT TO autonomous_os_api
   USING (subject=(SELECT current_setting('app.subject',true))
-         OR autonomous_os_internal.can_manage_shares(project_id))
+         OR autonomous_os_internal.can_manage_shares(project_id));
+DROP POLICY IF EXISTS evo_api_project_share_insert ON public.evo_project_memberships;
+CREATE POLICY evo_api_project_share_insert ON public.evo_project_memberships
+  FOR INSERT TO autonomous_os_api
   WITH CHECK (autonomous_os_internal.can_manage_shares(project_id));
+DROP POLICY IF EXISTS evo_api_project_share_delete ON public.evo_project_memberships;
+CREATE POLICY evo_api_project_share_delete ON public.evo_project_memberships
+  FOR DELETE TO autonomous_os_api
+  USING (autonomous_os_internal.can_manage_shares(project_id));
 
 
 -- The API owner can enroll only an already-authenticated provider subject.
@@ -168,32 +224,26 @@ DROP POLICY IF EXISTS evo_api_scope ON public.evo_companies;
 DROP POLICY IF EXISTS evo_api_company_select ON public.evo_companies;
 CREATE POLICY evo_api_company_select ON public.evo_companies
   FOR SELECT TO autonomous_os_api
-  USING (autonomous_os_internal.can_company(id,false));
+  USING (autonomous_os_internal.can_company_row(id,workspace_id,false));
 DROP POLICY IF EXISTS evo_api_company_insert ON public.evo_companies;
 CREATE POLICY evo_api_company_insert ON public.evo_companies
   FOR INSERT TO autonomous_os_api
-  WITH CHECK (
-    workspace_id=NULLIF((SELECT current_setting('app.authorized_workspace',true)),'')::uuid
-    AND EXISTS(SELECT 1 FROM public.evo_memberships m
-      WHERE m.workspace_id=workspace_id
-        AND m.subject=(SELECT current_setting('app.subject',true))
-        AND m.role='owner')
-  );
+  WITH CHECK (autonomous_os_internal.can_manage_workspace(workspace_id));
 DROP POLICY IF EXISTS evo_api_company_update ON public.evo_companies;
 CREATE POLICY evo_api_company_update ON public.evo_companies
   FOR UPDATE TO autonomous_os_api
-  USING (autonomous_os_internal.can_company(id,true))
-  WITH CHECK (autonomous_os_internal.can_company(id,true));
+  USING (autonomous_os_internal.can_company_row(id,workspace_id,true))
+  WITH CHECK (autonomous_os_internal.can_company_row(id,workspace_id,true));
 DROP POLICY IF EXISTS evo_api_company_delete ON public.evo_companies;
 CREATE POLICY evo_api_company_delete ON public.evo_companies
   FOR DELETE TO autonomous_os_api
-  USING (autonomous_os_internal.can_company(id,true));
+  USING (autonomous_os_internal.can_company_row(id,workspace_id,true));
 
 DROP POLICY IF EXISTS evo_api_scope ON public.evo_projects;
 DROP POLICY IF EXISTS evo_api_project_select ON public.evo_projects;
 CREATE POLICY evo_api_project_select ON public.evo_projects
   FOR SELECT TO autonomous_os_api
-  USING (autonomous_os_internal.can_project(id,false));
+  USING (autonomous_os_internal.can_project_row(id,company_id,false));
 DROP POLICY IF EXISTS evo_api_project_insert ON public.evo_projects;
 CREATE POLICY evo_api_project_insert ON public.evo_projects
   FOR INSERT TO autonomous_os_api
@@ -201,12 +251,12 @@ CREATE POLICY evo_api_project_insert ON public.evo_projects
 DROP POLICY IF EXISTS evo_api_project_update ON public.evo_projects;
 CREATE POLICY evo_api_project_update ON public.evo_projects
   FOR UPDATE TO autonomous_os_api
-  USING (autonomous_os_internal.can_project(id,true))
-  WITH CHECK (autonomous_os_internal.can_project(id,true));
+  USING (autonomous_os_internal.can_project_row(id,company_id,true))
+  WITH CHECK (autonomous_os_internal.can_project_row(id,company_id,true));
 DROP POLICY IF EXISTS evo_api_project_delete ON public.evo_projects;
 CREATE POLICY evo_api_project_delete ON public.evo_projects
   FOR DELETE TO autonomous_os_api
-  USING (autonomous_os_internal.can_project(id,true));
+  USING (autonomous_os_internal.can_project_row(id,company_id,true));
 
 -- Project descendants must not become writable to viewers via FOR ALL policies.
 DROP POLICY IF EXISTS evo_api_scope ON public.evo_tasks;
