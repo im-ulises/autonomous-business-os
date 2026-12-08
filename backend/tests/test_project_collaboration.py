@@ -130,6 +130,15 @@ def test_project_and_task_roundtrip_respects_project_sharing_and_revocation():
                  "priority": "high", "due_date": "2027-01-15"}
         edited = client.patch(project_url, json=patch)
         assert edited.status_code == 200, edited.text
+        notes_url = base + "/project-details/" + project["id"]
+        assert client.patch(notes_url, json={"brief": "Synthetic brief", "notes": "First note"}).status_code == 200
+        assert client.patch(notes_url, json={"notes": "Revised note"}).status_code == 200
+        assert client.patch(notes_url, json={"notes": None}).status_code == 422
+        assert client.patch(notes_url, json={"priority": "low"}).status_code == 422
+        saved_details = client.get(notes_url).json()
+        assert saved_details["brief"] == "Synthetic brief"
+        assert saved_details["notes"] == "Revised note"
+        assert saved_details["priority"] == "high"
         task_patch = {"title": "Revised task", "status": "doing", "due_date": "2027-01-14"}
         edited_task = client.patch(task_url, json=task_patch)
         assert edited_task.status_code == 200, edited_task.text
@@ -145,12 +154,15 @@ def test_project_and_task_roundtrip_respects_project_sharing_and_revocation():
         assert client.get(task_url).json()["status"] == "doing"
         assert client.patch(project_url, json={"name": "Forbidden"}).status_code == 403
         assert client.patch(task_url, json={"status": "done"}).status_code == 403
+        assert client.get(notes_url).json()["brief"] == "Synthetic brief"
+        assert client.patch(notes_url, json={"brief": "Forbidden"}).status_code == 403
 
         sign_in("owner")
         assert client.delete(project_url + "/members/" + editor).status_code == 204
         sign_in(editor)
         assert client.get(project_url).status_code == 403
         assert client.get(task_url).status_code == 403
+        assert client.get(notes_url).status_code == 403
         assert client.patch(task_url, json={"status": "done"}).status_code == 403
     finally:
         cleanup(engine)
