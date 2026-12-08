@@ -264,6 +264,34 @@ def save_project_details(workspace_id: UUID, project_id: UUID, data: ProjectDeta
     return {"project_id":project_id, "updated":True}
 
 
+class ProjectNotesPatch(StrictIn):
+    brief: str | None = Field(default=None, max_length=50000)
+    notes: str | None = Field(default=None, max_length=50000)
+
+
+@router.patch("/project-details/{project_id}")
+def patch_project_notes(workspace_id: UUID, project_id: UUID, data: ProjectNotesPatch,
+                        db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
+    # Project metadata has its own PATCH endpoint. A partial notes update
+    # must not silently reset brief, priority, client or due date.
+    project = authorize_project(db, workspace_id, project_id, actor, write=True)
+    changes = data.model_dump(exclude_unset=True)
+    if not changes or any(value is None for value in changes.values()):
+        raise HTTPException(status_code=422, detail="Provide non-null brief or notes")
+    # Serialize first-time creation of a detail row with other note patches.
+    db.execute(select(Project.id).where(Project.id == project.id).with_for_update())
+    details = db.get(ProjectDetail, project_id)
+    if details is None:
+        details = ProjectDetail(project_id=project_id)
+        db.add(details)
+    for key, value in changes.items():
+        setattr(details, key, value)
+    db.flush()
+    audit(db, workspace_id, actor, "update", "project_details", project_id)
+    db.commit()
+    return {"project_id": project_id, "updated": True}
+
+
 @router.get("/software-products")
 def list_software(workspace_id: UUID, company_id: UUID, limit: int = 50,
                   db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
