@@ -166,6 +166,10 @@ export class AutonomousApiClient {
     return this.request<ApiProject>("v1/workspaces/" + encodeURIComponent(workspaceId) +
       "/projects", "POST", payload);
   }
+  getProject(workspaceId: string, projectId: string) {
+    return this.request<ApiProject>("v1/workspaces/" + encodeURIComponent(workspaceId) +
+      "/projects/" + encodeURIComponent(projectId));
+  }
   updateProject(workspaceId: string, projectId: string, patch: ApiProjectPatch) {
     return this.request<ApiProject>("v1/workspaces/" + encodeURIComponent(workspaceId) +
       "/projects/" + encodeURIComponent(projectId), "PATCH", patch);
@@ -183,6 +187,10 @@ export class AutonomousApiClient {
   }
   updateTask(workspaceId: string, taskId: string, status: ApiTask["status"]) {
     return this.updateTaskDetails(workspaceId, taskId, {status});
+  }
+  getTask(workspaceId: string, taskId: string) {
+    return this.request<ApiTask>("v1/workspaces/" + encodeURIComponent(workspaceId) +
+      "/tasks/" + encodeURIComponent(taskId));
   }
   updateTaskDetails(workspaceId: string, taskId: string, patch: ApiTaskPatch) {
     return this.request<ApiTask>("v1/workspaces/" + encodeURIComponent(workspaceId) +
