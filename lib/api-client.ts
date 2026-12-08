@@ -28,6 +28,14 @@ export type ApiTask = {
   status: "todo" | "doing" | "blocked" | "done";
   due_date?: string | null; created_at: string; updated_at: string;
 };
+export type ApiProjectDetails = {
+  project_id: string; priority: ApiProject["priority"];
+  stage_override: ApiProject["stage"]; client_id: string | null; due_date: string | null;
+  brief: string; notes: string; updated_at: string;
+  tasks: {id: string; title: string; done: boolean}[];
+};
+export type ApiProjectNotesPatch = Partial<Pick<ApiProjectDetails, "brief" | "notes">>;
+
 export type ApiProjectPatch = Partial<Pick<ApiProject,
   "name" | "description" | "stage" | "priority" | "due_date" | "client_id"
 >>;
@@ -165,6 +173,14 @@ export class AutonomousApiClient {
   createProjectWithDetails(workspaceId: string, payload: ApiProjectCreate) {
     return this.request<ApiProject>("v1/workspaces/" + encodeURIComponent(workspaceId) +
       "/projects", "POST", payload);
+  }
+  getProjectDetails(workspaceId: string, projectId: string) {
+    return this.request<ApiProjectDetails>("v1/workspaces/" + encodeURIComponent(workspaceId) +
+      "/project-details/" + encodeURIComponent(projectId));
+  }
+  updateProjectNotes(workspaceId: string, projectId: string, patch: ApiProjectNotesPatch) {
+    return this.request<{project_id: string; updated: boolean}>("v1/workspaces/" +
+      encodeURIComponent(workspaceId) + "/project-details/" + encodeURIComponent(projectId), "PATCH", patch);
   }
   getProject(workspaceId: string, projectId: string) {
     return this.request<ApiProject>("v1/workspaces/" + encodeURIComponent(workspaceId) +
