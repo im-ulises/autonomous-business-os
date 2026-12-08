@@ -210,7 +210,7 @@ export function CollaborationConsole() {
           {loading && <p className="collab-muted">Sincronizando…</p>}
           {projects.map(p => (
             <button key={p.id} className={"collab-project" + (selectedProjectId === p.id ? " active" : "")}
-              disabled={busy || loading} onClick={() => {
+              disabled={busy || loading || selectedProjectId === p.id} onClick={() => {
                 setTasks([]); setShares([]); setTaskName(""); setSelectedProjectId(p.id);
               }}>
               <strong>{p.name}</strong><small>{companies.find(c => c.id === p.company_id)?.name || "Proyecto compartido"}</small>
