@@ -28,6 +28,13 @@ export type ApiTask = {
   status: "todo" | "doing" | "blocked" | "done";
   due_date?: string | null; created_at: string; updated_at: string;
 };
+export type ApiProjectPatch = Partial<Pick<ApiProject,
+  "name" | "description" | "stage" | "priority" | "due_date" | "client_id"
+>>;
+export type ApiTaskPatch = Partial<Pick<ApiTask, "title" | "status" | "due_date">>;
+export type ApiProjectCreate = Pick<ApiProject, "company_id" | "name"> & ApiProjectPatch;
+export type ApiTaskCreate = Pick<ApiTask, "project_id" | "title"> & Pick<Partial<ApiTask>, "due_date">;
+
 export type ApiMission = {
   id: string; company_id: string; project_id?: string | null;
   title: string; outcome: string; assignee: Mission["assignee"];
@@ -153,20 +160,33 @@ export class AutonomousApiClient {
       "/companies", "POST", {name});
   }
   createProject(workspaceId: string, companyId: string, name: string) {
+    return this.createProjectWithDetails(workspaceId, {company_id: companyId, name});
+  }
+  createProjectWithDetails(workspaceId: string, payload: ApiProjectCreate) {
     return this.request<ApiProject>("v1/workspaces/" + encodeURIComponent(workspaceId) +
-      "/projects", "POST", {company_id: companyId, name});
+      "/projects", "POST", payload);
+  }
+  updateProject(workspaceId: string, projectId: string, patch: ApiProjectPatch) {
+    return this.request<ApiProject>("v1/workspaces/" + encodeURIComponent(workspaceId) +
+      "/projects/" + encodeURIComponent(projectId), "PATCH", patch);
   }
   listTasks(workspaceId: string, projectId: string) {
     return this.request<ApiTask[]>("v1/workspaces/" + encodeURIComponent(workspaceId) +
       "/tasks?project_id=" + encodeURIComponent(projectId));
   }
   createTask(workspaceId: string, projectId: string, title: string) {
+    return this.createTaskWithDetails(workspaceId, {project_id: projectId, title});
+  }
+  createTaskWithDetails(workspaceId: string, payload: ApiTaskCreate) {
     return this.request<ApiTask>("v1/workspaces/" + encodeURIComponent(workspaceId) +
-      "/tasks", "POST", {project_id: projectId, title});
+      "/tasks", "POST", payload);
   }
   updateTask(workspaceId: string, taskId: string, status: ApiTask["status"]) {
+    return this.updateTaskDetails(workspaceId, taskId, {status});
+  }
+  updateTaskDetails(workspaceId: string, taskId: string, patch: ApiTaskPatch) {
     return this.request<ApiTask>("v1/workspaces/" + encodeURIComponent(workspaceId) +
-      "/tasks/" + encodeURIComponent(taskId), "PATCH", {status});
+      "/tasks/" + encodeURIComponent(taskId), "PATCH", patch);
   }
   listCompanies(workspaceId: string) {
     return this.request<ApiCompany[]>("v1/workspaces/" + encodeURIComponent(workspaceId) + "/companies");
