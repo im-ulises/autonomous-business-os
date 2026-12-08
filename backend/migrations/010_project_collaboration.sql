@@ -47,7 +47,7 @@ $$;
 -- Authorize using the candidate row's workspace/company columns instead.
 CREATE OR REPLACE FUNCTION autonomous_os_internal.can_company_row(
   p_company uuid, p_workspace uuid, p_write boolean)
-RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
   SELECT p_workspace=NULLIF(current_setting('app.authorized_workspace',true),'')::uuid
     AND EXISTS (
       SELECT 1 FROM public.evo_memberships m
@@ -62,11 +62,11 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalo
           ))
         )
     );
-$;
+$$;
 
 CREATE OR REPLACE FUNCTION autonomous_os_internal.can_project_row(
   p_project uuid, p_company uuid, p_write boolean)
-RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
   SELECT EXISTS (
     SELECT 1 FROM public.evo_companies c
     JOIN public.evo_memberships m ON m.workspace_id=c.workspace_id
@@ -85,7 +85,7 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalo
         ))
       )
   );
-$;
+$$;
 
 CREATE OR REPLACE FUNCTION autonomous_os_internal.can_company(p_company uuid, p_write boolean)
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
