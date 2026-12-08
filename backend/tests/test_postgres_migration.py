@@ -173,3 +173,49 @@ def test_project_share_rls_grants_only_one_project_and_no_company_records():
             db.execute("SELECT set_config('app.authorized_workspace',%s,true)", (str(wid),))
             assert db.execute("SELECT count(*) FROM evo_projects").fetchone() == (0,)
             assert db.execute("SELECT count(*) FROM evo_tasks").fetchone() == (0,)
+
+
+@pytest.mark.skipif(not os.getenv("MIGRATION_TEST_DATABASE_URL"), reason="Requires disposable PostgreSQL")
+def test_real_api_role_can_create_and_return_rows_but_cannot_write_other_workspace():
+    """ORM inserts often use RETURNING: row policies must authorize the new row itself."""
+    url = os.environ["MIGRATION_TEST_DATABASE_URL"]
+    wid, other_wid, cid, pid, tid = (uuid4() for _ in range(5))
+    owner, guest = str(uuid4()), str(uuid4())
+    with psycopg.connect(url, autocommit=True) as db:
+        db.execute("INSERT INTO evo_workspaces(id,name) VALUES (%s,'Creation'),(%s,'Read only')",
+                   (wid, other_wid))
+        db.execute("INSERT INTO evo_memberships(workspace_id,subject,role) VALUES "
+                   "(%s,%s,'owner'),(%s,%s,'viewer'),(%s,%s,'editor')",
+                   (wid,owner,other_wid,owner,wid,guest))
+        with db.transaction():
+            db.execute("SET LOCAL ROLE autonomous_os_api")
+            db.execute("SELECT set_config('app.subject',%s,true)", (owner,))
+            db.execute("SELECT set_config('app.authorized_workspace',%s,true)", (str(wid),))
+            assert db.execute("INSERT INTO evo_companies(id,workspace_id,name) VALUES (%s,%s,'New company') RETURNING id",
+                              (cid,wid)).fetchone() == (cid,)
+            assert db.execute("INSERT INTO evo_projects(id,company_id,name) VALUES (%s,%s,'New project') RETURNING id",
+                              (pid,cid)).fetchone() == (pid,)
+            assert db.execute("INSERT INTO evo_tasks(id,project_id,title) VALUES (%s,%s,'New task') RETURNING id",
+                              (tid,pid)).fetchone() == (tid,)
+            db.execute("INSERT INTO evo_project_memberships(project_id,subject,role,granted_by) VALUES (%s,%s,'editor',%s)",
+                       (pid,guest,owner))
+        with db.transaction():
+            db.execute("SET LOCAL ROLE autonomous_os_api")
+            db.execute("SELECT set_config('app.subject',%s,true)", (owner,))
+            db.execute("SELECT set_config('app.authorized_workspace',%s,true)", (str(other_wid),))
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                with db.transaction():
+                    db.execute("INSERT INTO evo_companies(id,workspace_id,name) VALUES (%s,%s,'Forbidden')",
+                               (uuid4(),other_wid))
+            assert db.execute("SELECT id FROM evo_projects WHERE id=%s", (pid,)).fetchone() is None
+        with db.transaction():
+            db.execute("SET LOCAL ROLE autonomous_os_api")
+            db.execute("SELECT set_config('app.subject',%s,true)", (guest,))
+            db.execute("SELECT set_config('app.authorized_workspace',%s,true)", (str(wid),))
+            assert db.execute("UPDATE evo_projects SET name='Shared edit' WHERE id=%s RETURNING name",
+                              (pid,)).fetchone() == ("Shared edit",)
+            assert db.execute("UPDATE evo_tasks SET title='Task edit' WHERE id=%s RETURNING title",
+                              (tid,)).fetchone() == ("Task edit",)
+            assert db.execute("DELETE FROM evo_project_memberships WHERE project_id=%s AND subject=%s",
+                              (pid,guest)).rowcount == 0
+            assert db.execute("SELECT id FROM evo_projects WHERE id=%s", (pid,)).fetchone() == (pid,)
