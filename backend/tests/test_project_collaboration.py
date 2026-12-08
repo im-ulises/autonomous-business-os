@@ -98,3 +98,59 @@ def test_viewer_share_is_readonly_and_workspace_removal_revokes_every_grant():
         assert client.get(f"/v1/workspaces/{wid}/shared-projects").json() == []
     finally:
         cleanup(engine)
+
+
+def test_project_and_task_roundtrip_respects_project_sharing_and_revocation():
+    client, wid, _, engine = make_client()
+    editor, viewer = str(uuid4()), str(uuid4())
+    base = f"/v1/workspaces/{wid}"
+    try:
+        company = client.post(base + "/companies", json={"name": "Synthetic"}).json()
+        project = client.post(base + "/projects", json={
+            "company_id": company["id"], "name": "Initial",
+            "description": "Before", "priority": "normal"
+        }).json()
+        private = client.post(base + "/projects", json={
+            "company_id": company["id"], "name": "Private"
+        }).json()
+        task = client.post(base + "/tasks", json={
+            "project_id": project["id"], "title": "Initial task"
+        }).json()
+        project_url = base + "/projects/" + project["id"]
+        task_url = base + "/tasks/" + task["id"]
+        for subject, role in [(editor, "editor"), (viewer, "viewer")]:
+            assert client.post(base + "/members", json={"subject": subject, "role": role}).status_code == 201
+            assert client.post(project_url + "/members", json={"subject": subject, "role": role}).status_code == 201
+
+        sign_in(editor)
+        assert client.get(project_url).json()["name"] == "Initial"
+        assert client.get(task_url).json()["title"] == "Initial task"
+        assert client.get(base + "/projects/" + private["id"]).status_code == 403
+        patch = {"name": "Revised", "description": "After", "stage": "active",
+                 "priority": "high", "due_date": "2027-01-15"}
+        edited = client.patch(project_url, json=patch)
+        assert edited.status_code == 200, edited.text
+        task_patch = {"title": "Revised task", "status": "doing", "due_date": "2027-01-14"}
+        edited_task = client.patch(task_url, json=task_patch)
+        assert edited_task.status_code == 200, edited_task.text
+
+        sign_in("owner")
+        for key, value in patch.items():
+            assert client.get(project_url).json()[key] == value
+        for key, value in task_patch.items():
+            assert client.get(task_url).json()[key] == value
+
+        sign_in(viewer)
+        assert client.get(project_url).json()["name"] == "Revised"
+        assert client.get(task_url).json()["status"] == "doing"
+        assert client.patch(project_url, json={"name": "Forbidden"}).status_code == 403
+        assert client.patch(task_url, json={"status": "done"}).status_code == 403
+
+        sign_in("owner")
+        assert client.delete(project_url + "/members/" + editor).status_code == 204
+        sign_in(editor)
+        assert client.get(project_url).status_code == 403
+        assert client.get(task_url).status_code == 403
+        assert client.patch(task_url, json={"status": "done"}).status_code == 403
+    finally:
+        cleanup(engine)
