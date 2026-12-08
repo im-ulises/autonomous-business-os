@@ -55,6 +55,9 @@ export function CollaborationConsole() {
 
   const activeWorkspace = workspaces.find(w => w.id === workspaceId);
   const isOwner = activeWorkspace?.role === "owner";
+  // The API remains authoritative: a workspace editor may have a project-only
+  // viewer grant. Any denied write is displayed as an error, never saved locally.
+  const mayRequestWrite = isOwner || activeWorkspace?.role === "editor";
   const selected = projects.find(p => p.id === selectedProjectId);
 
   useEffect(() => {
@@ -196,15 +199,20 @@ export function CollaborationConsole() {
       <div className="collab-layout">
         <aside className="collab-aside">
           <label htmlFor="collab-workspace">Espacio de trabajo</label>
-          <select id="collab-workspace" value={workspaceId}
-            onChange={e => { setWorkspaceId(e.target.value); setSelectedProjectId(""); }}>
+          <select id="collab-workspace" value={workspaceId} disabled={busy || loading}
+            onChange={e => {
+              setCompanies([]); setProjects([]); setMembers([]); setTasks([]); setShares([]);
+              setCompanyId(""); setSelectedProjectId(""); setWorkspaceId(e.target.value);
+            }}>
             {workspaces.map(w => <option key={w.id} value={w.id}>{w.name} · {w.role}</option>)}
           </select>
           <div className="collab-section-title">Tus proyectos <span>{projects.length}</span></div>
           {loading && <p className="collab-muted">Sincronizando…</p>}
           {projects.map(p => (
             <button key={p.id} className={"collab-project" + (selectedProjectId === p.id ? " active" : "")}
-              onClick={() => setSelectedProjectId(p.id)}>
+              disabled={busy || loading} onClick={() => {
+                setTasks([]); setShares([]); setTaskName(""); setSelectedProjectId(p.id);
+              }}>
               <strong>{p.name}</strong><small>{companies.find(c => c.id === p.company_id)?.name || "Proyecto compartido"}</small>
             </button>
           ))}
@@ -272,24 +280,78 @@ export function CollaborationConsole() {
               {selected && <div className="collab-panel">
                 <span className="collab-eyebrow">PROYECTO</span><h2>{selected.name}</h2>
                 <p>{selected.description || "Sin descripción."}</p>
+                <p>Etapa: {selected.stage} · Prioridad: {selected.priority} · Entrega: {selected.due_date || "Sin fecha"}</p>
+                <button className="collab-ghost" disabled={busy || loading} onClick={() => void perform(async () => {
+                  await refreshProjects(); await refreshSelected();
+                })}>Actualizar desde servidor</button>
+                {mayRequestWrite && <form key={selected.id + ":" + selected.updated_at} className="collab-form" onSubmit={e => {
+                  e.preventDefault();
+                  const data = new FormData(e.currentTarget);
+                  const name = String(data.get("name") || "").trim();
+                  if (!name) { setError("El nombre es obligatorio."); return; }
+                  const patch = {
+                    name, description: String(data.get("description") || ""),
+                    stage: String(data.get("stage")) as ApiProject["stage"],
+                    priority: String(data.get("priority")) as ApiProject["priority"],
+                    due_date: String(data.get("due_date") || "") || null,
+                  };
+                  void perform(async () => {
+                    await liveApi.updateProject(workspaceId, selected.id, patch);
+                    await refreshProjects();
+                  });
+                }}>
+                  <label>Nombre del proyecto<input name="name" required maxLength={200} defaultValue={selected.name}/></label>
+                  <label>Descripción<textarea name="description" maxLength={50000} defaultValue={selected.description}/></label>
+                  <label>Etapa<select name="stage" defaultValue={selected.stage}>
+                    <option value="idea">Idea</option><option value="planning">Planeación</option>
+                    <option value="active">En curso</option><option value="waiting">En espera</option>
+                    <option value="completed">Finalizado</option>
+                  </select></label>
+                  <label>Prioridad<select name="priority" defaultValue={selected.priority}>
+                    <option value="low">Baja</option><option value="normal">Normal</option>
+                    <option value="high">Alta</option><option value="critical">Crítica</option>
+                  </select></label>
+                  <label>Fecha de entrega<input name="due_date" type="date" defaultValue={selected.due_date || ""}/></label>
+                  <button disabled={busy || loading}>Guardar proyecto</button>
+                </form>}
                 <div className="collab-section-title">Tareas <span>{tasks.length}</span></div>
-                {tasks.map(t => <div className="collab-task" key={t.id}>
-                  <span>{t.title}</span><select aria-label={"Estado de " + t.title} value={t.status}
-                    disabled={busy} onChange={e => void perform(async () => {
-                      await liveApi.updateTask(workspaceId,t.id,e.target.value as ApiTask["status"]);
-                      await refreshSelected();
-                    })}>
+                {tasks.map(t => mayRequestWrite ? <form className="collab-form" key={t.id + ":" + t.updated_at} onSubmit={e => {
+                  e.preventDefault();
+                  const data = new FormData(e.currentTarget);
+                  const title = String(data.get("title") || "").trim();
+                  if (!title) { setError("El título es obligatorio."); return; }
+                  const patch = {title, status: String(data.get("status")) as ApiTask["status"],
+                    due_date: String(data.get("due_date") || "") || null};
+                  void perform(async () => {
+                    await liveApi.updateTaskDetails(workspaceId, t.id, patch);
+                    await refreshSelected();
+                  });
+                }}>
+                  <label>Tarea<input name="title" required maxLength={240} defaultValue={t.title}/></label>
+                  <label>Estado<select name="status" defaultValue={t.status}>
                     <option value="todo">Pendiente</option><option value="doing">En curso</option>
                     <option value="blocked">Bloqueada</option><option value="done">Terminada</option>
-                  </select>
+                  </select></label>
+                  <label>Fecha de entrega<input name="due_date" type="date" defaultValue={t.due_date || ""}/></label>
+                  <button disabled={busy || loading}>Guardar tarea</button>
+                </form> : <div className="collab-task" key={t.id}>
+                  <span>{t.title}</span><span>{t.status} · {t.due_date || "Sin fecha"}</span>
                 </div>)}
-                <form className="collab-inline" onSubmit={e => {e.preventDefault();void perform(async () => {
-                  await liveApi.createTask(workspaceId,selected.id,taskName.trim());
-                  setTaskName(""); await refreshSelected();
-                });}}>
-                  <input required value={taskName} onChange={e => setTaskName(e.target.value)} placeholder="Nueva tarea"/>
-                  <button disabled={busy}>Agregar tarea</button>
-                </form>
+                {mayRequestWrite && <form className="collab-inline" onSubmit={e => {
+                  e.preventDefault();
+                  const data = new FormData(e.currentTarget);
+                  const title = taskName.trim();
+                  if (!title) { setError("El título es obligatorio."); return; }
+                  const due_date = String(data.get("due_date") || "") || null;
+                  void perform(async () => {
+                    await liveApi.createTaskWithDetails(workspaceId,{project_id:selected.id,title,due_date});
+                    setTaskName(""); await refreshSelected();
+                  });
+                }}>
+                  <input required maxLength={240} value={taskName} onChange={e => setTaskName(e.target.value)} placeholder="Nueva tarea"/>
+                  <input name="due_date" type="date" aria-label="Fecha de entrega de nueva tarea"/>
+                  <button disabled={busy || loading}>Agregar tarea</button>
+                </form>}
               </div>}
               {isOwner && selected && <div className="collab-panel">
                 <h2>Compartir este proyecto</h2>
