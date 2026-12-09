@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createClient, type Session } from "@supabase/supabase-js";
+import { createBoundTokenProvider, sameScope, type RequestScope } from "@/lib/session-guard";
 import {
   AutonomousApiClient, type ApiCompany, type ApiProject, type ApiProjectMember,
   type ApiProjectDetails, type ApiProjectNotesPatch, type ApiProjectPatch, type ApiTaskPatch,
@@ -48,26 +49,21 @@ export function CollaborationConsole() {
   const [error, setError] = useState("");
   // Scope all asynchronous responses to the identity and selection that issued
   // them. A previous account or project must never populate the current UI.
-  const scope = useRef({ subject: "", workspace: "", project: "" });
+  const scope = useRef<RequestScope>({ subject: "", workspace: "", project: "", epoch: 0 });
+  const [identityEpoch, setIdentityEpoch] = useState(0);
+  const operation = useRef(0);
+  const workspaceRequest = useRef(0);
   const projectRequest = useRef(0);
   const taskRequest = useRef(0);
   const subject = session?.user.id || "";
   // Bind the API client to the identity that created it. A callback from
   // an older render must not borrow a newly signed-in account's token.
   const api = useMemo(() => supabase && API_URL
-    ? new AutonomousApiClient(API_URL, async () => {
-        if (!subject || scope.current.subject !== subject) {
-          throw new Error("Tu sesión cambió. Vuelve a intentar.");
-        }
-        const result = await supabase.auth.getSession();
-        const activeSession = result.data.session;
-        if (result.error || !activeSession?.access_token ||
-            activeSession.user.id !== subject || scope.current.subject !== subject) {
-          throw new Error("Tu sesión venció o cambió. Vuelve a iniciar sesión.");
-        }
-        return activeSession.access_token;
-      })
-    : null, [supabase, subject]);
+    ? new AutonomousApiClient(API_URL, createBoundTokenProvider(
+        subject, identityEpoch, () => scope.current,
+        () => supabase.auth.getSession(),
+      ))
+    : null, [supabase, subject, identityEpoch]);
   const activeWorkspace = workspaces.find(w => w.id === workspaceId);
   const isOwner = activeWorkspace?.role === "owner";
   // The API remains authoritative: a workspace editor may have a project-only
@@ -84,7 +80,10 @@ export function CollaborationConsole() {
       if (!mounted) return;
       const nextSubject = next?.user.id || "";
       if (scope.current.subject !== nextSubject) {
-        scope.current = {subject: nextSubject, workspace: "", project: ""};
+        scope.current = {subject: nextSubject, workspace: "", project: "", epoch: scope.current.epoch + 1};
+        setIdentityEpoch(scope.current.epoch);
+        workspaceRequest.current++; operation.current++;
+        setBusy(false); setSent(false);
         projectRequest.current++; taskRequest.current++;
         setWorkspaces([]); setWorkspaceId(""); setCompanies([]); setProjects([]);
         setMembers([]); setSelectedProjectId(""); setTasks([]); setShares([]); setProjectDetails(null);
@@ -106,30 +105,33 @@ export function CollaborationConsole() {
   }, [supabase]);
 
   const refreshWorkspaces = useCallback(async () => {
-    if (!api || !subject || scope.current.subject !== subject) return;
+    const request = ++workspaceRequest.current;
+    const current = () => scope.current.subject === subject && scope.current.epoch === identityEpoch && request === workspaceRequest.current;
+    if (!api || !subject || !current()) return;
     const next = await api.listWorkspaces() as Workspace[];
-    if (scope.current.subject !== subject) return;
+    if (!current()) return;
     const workspace = next.some(w => w.id === scope.current.workspace)
       ? scope.current.workspace : next[0]?.id || "";
     if (scope.current.workspace !== workspace) {
-      scope.current = {subject, workspace, project: ""};
+      scope.current = {...scope.current, subject, workspace, project: ""};
       projectRequest.current++; taskRequest.current++;
       setCompanies([]); setProjects([]); setMembers([]); setTasks([]); setShares([]); setProjectDetails(null);
       setSelectedProjectId(""); setCompanyId("");
     }
     setWorkspaces(next);
     setWorkspaceId(workspace);
-  }, [api, subject]);
+  }, [api, subject, identityEpoch]);
 
   useEffect(() => {
     if (!session || !api) {
       setWorkspaces([]); setWorkspaceId(""); setProjects([]); setMembers([]); return;
     }
-    refreshWorkspaces().catch(e => setError(String(e)));
+    const captured = {...scope.current};
+    refreshWorkspaces().catch(e => { if (sameScope(captured, scope.current)) setError(String(e)); });
   }, [session?.user.id, api, refreshWorkspaces]);
 
   const refreshProjects = useCallback(async () => {
-    const matches = () => scope.current.subject === subject && scope.current.workspace === workspaceId;
+    const matches = () => scope.current.epoch === identityEpoch && scope.current.subject === subject && scope.current.workspace === workspaceId;
     if (!api || !workspaceId || !matches()) return;
     const request = ++projectRequest.current;
     const current = () => matches() && request === projectRequest.current;
@@ -158,15 +160,16 @@ export function CollaborationConsole() {
     } finally {
       if (current()) setLoading(false);
     }
-  }, [api, workspaceId, isOwner, subject]);
+  }, [api, workspaceId, isOwner, subject, identityEpoch]);
 
   useEffect(() => {
     if (!workspaceId) { setCompanies([]); setProjects([]); setMembers([]); return; }
-    refreshProjects().catch(e => setError(String(e)));
+    const captured = {...scope.current};
+    refreshProjects().catch(e => { if (sameScope(captured, scope.current)) setError(String(e)); });
   }, [refreshProjects, workspaceId]);
 
   const refreshSelected = useCallback(async () => {
-    const matches = () => scope.current.subject === subject &&
+    const matches = () => scope.current.epoch === identityEpoch && scope.current.subject === subject &&
       scope.current.workspace === workspaceId && scope.current.project === selectedProjectId;
     if (!api || !workspaceId || !selectedProjectId || !matches()) return;
     const request = ++taskRequest.current;
@@ -181,18 +184,24 @@ export function CollaborationConsole() {
     } catch (e) {
       if (current()) { setTasks([]); setShares([]); setProjectDetails(null); throw e; }
     }
-  }, [api, workspaceId, selectedProjectId, isOwner, subject]);
+  }, [api, workspaceId, selectedProjectId, isOwner, subject, identityEpoch]);
 
   useEffect(() => {
     if (!selectedProjectId) { setTasks([]); setShares([]); setProjectDetails(null); return; }
-    refreshSelected().catch(e => setError(String(e)));
+    const captured = {...scope.current};
+    refreshSelected().catch(e => { if (sameScope(captured, scope.current)) setError(String(e)); });
   }, [refreshSelected]);
 
   async function perform(fn: () => Promise<unknown>, after?: () => void) {
+    const captured = {...scope.current};
+    const request = ++operation.current;
+    const current = () => request === operation.current && sameScope(captured, scope.current);
     setBusy(true); setError("");
-    try { await fn(); after?.(); }
-    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
-    finally { setBusy(false); }
+    try { await fn(); if (current()) after?.(); }
+    catch (e) { if (current()) setError(e instanceof Error ? e.message : String(e)); }
+    finally {
+      if (request === operation.current && captured.epoch === scope.current.epoch) setBusy(false);
+    }
   }
 
   function emailLogin(event: FormEvent) {
@@ -207,8 +216,7 @@ export function CollaborationConsole() {
         },
       });
       if (authError) throw authError;
-      setSent(true);
-    });
+    }, () => setSent(true));
   }
 
   const configured = Boolean(supabase && api);
@@ -261,7 +269,7 @@ export function CollaborationConsole() {
           <label htmlFor="collab-workspace">Espacio de trabajo</label>
           <select id="collab-workspace" value={workspaceId} disabled={busy || loading}
             onChange={e => {
-              scope.current = {subject, workspace: e.target.value, project: ""};
+              scope.current = {...scope.current, subject, workspace: e.target.value, project: ""};
               projectRequest.current++; taskRequest.current++;
               setCompanies([]); setProjects([]); setMembers([]); setTasks([]); setShares([]); setProjectDetails(null);
               setCompanyId(""); setSelectedProjectId(""); setWorkspaceId(e.target.value);
@@ -304,15 +312,15 @@ export function CollaborationConsole() {
                 <div className="collab-form-row">
                   <form onSubmit={e => {e.preventDefault();void perform(async () => {
                     await liveApi.createCompany(workspaceId,companyName.trim());
-                    await refreshProjects(); setCompanyName("");
-                  });}}>
+                    await refreshProjects();
+                  }, () => setCompanyName(""));}}>
                     <label>Crear empresa</label><input required value={companyName} onChange={e => setCompanyName(e.target.value)} placeholder="Nombre"/>
                     <button disabled={busy}>Crear</button>
                   </form>
                   <form onSubmit={e => {e.preventDefault();void perform(async () => {
                     await liveApi.createProject(workspaceId,companyId,projectName.trim());
-                    await refreshProjects(); setProjectName("");
-                  });}}>
+                    await refreshProjects();
+                  }, () => setProjectName(""));}}>
                     <label>Crear proyecto</label>
                     <select required value={companyId} onChange={e => setCompanyId(e.target.value)}>
                       <option value="">Seleccionar empresa</option>
@@ -331,8 +339,8 @@ export function CollaborationConsole() {
                 </div>
                 <form className="collab-inline" onSubmit={e => {e.preventDefault();void perform(async () => {
                   await liveApi.addWorkspaceMember(workspaceId,newMemberId.trim(),newMemberRole);
-                  setNewMemberId(""); await refreshProjects();
-                });}}>
+                  await refreshProjects();
+                }, () => setNewMemberId(""));}}>
                   <input required value={newMemberId} onChange={e => setNewMemberId(e.target.value)} placeholder="ID verificado del segundo usuario"/>
                   <select value={newMemberRole} onChange={e => setNewMemberRole(e.target.value as "editor" | "viewer")}>
                     <option value="editor">Editor</option><option value="viewer">Lector</option>
@@ -439,8 +447,8 @@ export function CollaborationConsole() {
                   const due_date = String(data.get("due_date") || "") || null;
                   void perform(async () => {
                     await liveApi.createTaskWithDetails(workspaceId,{project_id:selected.id,title,due_date});
-                    setTaskName(""); await refreshSelected();
-                  });
+                    await refreshSelected();
+                  }, () => setTaskName(""));
                 }}>
                   <input required maxLength={240} value={taskName} onChange={e => setTaskName(e.target.value)} placeholder="Nueva tarea"/>
                   <input name="due_date" type="date" aria-label="Fecha de entrega de nueva tarea"/>
@@ -458,8 +466,8 @@ export function CollaborationConsole() {
                 </div>)}
                 <form className="collab-inline" onSubmit={e => {e.preventDefault();void perform(async () => {
                   await liveApi.shareProject(workspaceId,selected.id,shareSubject,shareRole);
-                  setShareSubject("");await refreshSelected();
-                });}}>
+                  await refreshSelected();
+                }, () => setShareSubject(""));}}>
                   <select required value={shareSubject} onChange={e => setShareSubject(e.target.value)}>
                     <option value="">Seleccionar miembro</option>
                     {members.filter(m => m.role !== "owner" && !shares.some(s => s.subject === m.subject))
