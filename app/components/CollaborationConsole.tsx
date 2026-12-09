@@ -21,14 +21,6 @@ export function CollaborationConsole() {
         })
       : null, [],
   );
-  const api = useMemo(() => supabase && API_URL
-    ? new AutonomousApiClient(API_URL, async () => {
-        const result = await supabase.auth.getSession();
-        const token = result.data.session?.access_token;
-        if (!token) throw new Error("Tu sesión venció. Vuelve a iniciar sesión.");
-        return token;
-      })
-    : null, [supabase]);
 
   const [session, setSession] = useState<Session | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -60,6 +52,22 @@ export function CollaborationConsole() {
   const projectRequest = useRef(0);
   const taskRequest = useRef(0);
   const subject = session?.user.id || "";
+  // Bind the API client to the identity that created it. A callback from
+  // an older render must not borrow a newly signed-in account's token.
+  const api = useMemo(() => supabase && API_URL
+    ? new AutonomousApiClient(API_URL, async () => {
+        if (!subject || scope.current.subject !== subject) {
+          throw new Error("Tu sesión cambió. Vuelve a intentar.");
+        }
+        const result = await supabase.auth.getSession();
+        const activeSession = result.data.session;
+        if (result.error || !activeSession?.access_token ||
+            activeSession.user.id !== subject || scope.current.subject !== subject) {
+          throw new Error("Tu sesión venció o cambió. Vuelve a iniciar sesión.");
+        }
+        return activeSession.access_token;
+      })
+    : null, [supabase, subject]);
   const activeWorkspace = workspaces.find(w => w.id === workspaceId);
   const isOwner = activeWorkspace?.role === "owner";
   // The API remains authoritative: a workspace editor may have a project-only
