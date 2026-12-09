@@ -105,10 +105,17 @@ export function CollaborationConsole() {
   }, [supabase]);
 
   const refreshWorkspaces = useCallback(async () => {
+    const matches = () => scope.current.subject === subject && scope.current.epoch === identityEpoch;
+    if (!api || !subject || !matches()) return;
     const request = ++workspaceRequest.current;
-    const current = () => scope.current.subject === subject && scope.current.epoch === identityEpoch && request === workspaceRequest.current;
-    if (!api || !subject || !current()) return;
-    const next = await api.listWorkspaces() as Workspace[];
+    const current = () => matches() && request === workspaceRequest.current;
+    let next: Workspace[];
+    try {
+      next = await api.listWorkspaces() as Workspace[];
+    } catch (e) {
+      if (current()) { setError(String(e)); throw e; }
+      return;
+    }
     if (!current()) return;
     const workspace = next.some(w => w.id === scope.current.workspace)
       ? scope.current.workspace : next[0]?.id || "";
@@ -126,8 +133,7 @@ export function CollaborationConsole() {
     if (!session || !api) {
       setWorkspaces([]); setWorkspaceId(""); setProjects([]); setMembers([]); return;
     }
-    const captured = {...scope.current};
-    refreshWorkspaces().catch(e => { if (sameScope(captured, scope.current)) setError(String(e)); });
+    void refreshWorkspaces().catch(() => { /* current errors are handled in refreshWorkspaces */ });
   }, [session?.user.id, api, refreshWorkspaces]);
 
   const refreshProjects = useCallback(async () => {
@@ -156,7 +162,7 @@ export function CollaborationConsole() {
     } catch (e) {
       if (current()) { setCompanies([]); setProjects([]); setMembers([]);
         scope.current.project = ""; taskRequest.current++;
-        setSelectedProjectId(""); setTasks([]); setShares([]); setProjectDetails(null); throw e; }
+        setSelectedProjectId(""); setTasks([]); setShares([]); setProjectDetails(null); setError(String(e)); throw e; }
     } finally {
       if (current()) setLoading(false);
     }
@@ -164,8 +170,7 @@ export function CollaborationConsole() {
 
   useEffect(() => {
     if (!workspaceId) { setCompanies([]); setProjects([]); setMembers([]); return; }
-    const captured = {...scope.current};
-    refreshProjects().catch(e => { if (sameScope(captured, scope.current)) setError(String(e)); });
+    void refreshProjects().catch(() => { /* current errors are handled in refreshProjects */ });
   }, [refreshProjects, workspaceId]);
 
   const refreshSelected = useCallback(async () => {
@@ -182,14 +187,13 @@ export function CollaborationConsole() {
       ]);
       if (current()) { setTasks(rows); setShares(grants); setProjectDetails(details); }
     } catch (e) {
-      if (current()) { setTasks([]); setShares([]); setProjectDetails(null); throw e; }
+      if (current()) { setTasks([]); setShares([]); setProjectDetails(null); setError(String(e)); throw e; }
     }
   }, [api, workspaceId, selectedProjectId, isOwner, subject, identityEpoch]);
 
   useEffect(() => {
     if (!selectedProjectId) { setTasks([]); setShares([]); setProjectDetails(null); return; }
-    const captured = {...scope.current};
-    refreshSelected().catch(e => { if (sameScope(captured, scope.current)) setError(String(e)); });
+    void refreshSelected().catch(() => { /* current errors are handled in refreshSelected */ });
   }, [refreshSelected]);
 
   async function perform(fn: () => Promise<unknown>, after?: () => void) {
