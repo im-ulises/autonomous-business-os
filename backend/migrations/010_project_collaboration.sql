@@ -301,4 +301,116 @@ CREATE POLICY evo_api_roadmap_write ON public.evo_software_roadmaps FOR ALL TO a
   USING (autonomous_os_internal.can_project(project_id,true))
   WITH CHECK (autonomous_os_internal.can_project(project_id,true));
 
+-- Company-scoped records: visibility is not permission to write.
+-- Apply distinct policies even when the HTTP layer already checks permissions.
+DROP POLICY IF EXISTS evo_api_scope ON public.evo_clients;
+DROP POLICY IF EXISTS evo_api_company_read ON public.evo_clients;
+CREATE POLICY evo_api_company_read ON public.evo_clients FOR SELECT TO autonomous_os_api
+  USING (autonomous_os_internal.can_company(company_id,false));
+DROP POLICY IF EXISTS evo_api_company_write ON public.evo_clients;
+CREATE POLICY evo_api_company_write ON public.evo_clients FOR ALL TO autonomous_os_api
+  USING (autonomous_os_internal.can_company(company_id,true))
+  WITH CHECK (autonomous_os_internal.can_company(company_id,true));
+
+DROP POLICY IF EXISTS evo_api_scope ON public.evo_missions;
+DROP POLICY IF EXISTS evo_api_company_read ON public.evo_missions;
+CREATE POLICY evo_api_company_read ON public.evo_missions FOR SELECT TO autonomous_os_api
+  USING (autonomous_os_internal.can_company(company_id,false));
+DROP POLICY IF EXISTS evo_api_company_write ON public.evo_missions;
+CREATE POLICY evo_api_company_write ON public.evo_missions FOR ALL TO autonomous_os_api
+  USING (autonomous_os_internal.can_company(company_id,true))
+  WITH CHECK (autonomous_os_internal.can_company(company_id,true));
+
+DROP POLICY IF EXISTS evo_api_scope ON public.evo_departments;
+DROP POLICY IF EXISTS evo_api_company_read ON public.evo_departments;
+CREATE POLICY evo_api_company_read ON public.evo_departments FOR SELECT TO autonomous_os_api
+  USING (autonomous_os_internal.can_company(company_id,false));
+DROP POLICY IF EXISTS evo_api_company_write ON public.evo_departments;
+CREATE POLICY evo_api_company_write ON public.evo_departments FOR ALL TO autonomous_os_api
+  USING (autonomous_os_internal.can_company(company_id,true))
+  WITH CHECK (autonomous_os_internal.can_company(company_id,true));
+
+DROP POLICY IF EXISTS evo_api_scope ON public.evo_brand_sheets;
+DROP POLICY IF EXISTS evo_api_company_read ON public.evo_brand_sheets;
+CREATE POLICY evo_api_company_read ON public.evo_brand_sheets FOR SELECT TO autonomous_os_api
+  USING (autonomous_os_internal.can_company(company_id,false));
+DROP POLICY IF EXISTS evo_api_company_write ON public.evo_brand_sheets;
+CREATE POLICY evo_api_company_write ON public.evo_brand_sheets FOR ALL TO autonomous_os_api
+  USING (autonomous_os_internal.can_company(company_id,true))
+  WITH CHECK (autonomous_os_internal.can_company(company_id,true));
+
+DROP POLICY IF EXISTS evo_api_scope ON public.evo_proposals;
+DROP POLICY IF EXISTS evo_api_company_read ON public.evo_proposals;
+CREATE POLICY evo_api_company_read ON public.evo_proposals FOR SELECT TO autonomous_os_api
+  USING (autonomous_os_internal.can_company(company_id,false));
+DROP POLICY IF EXISTS evo_api_company_write ON public.evo_proposals;
+CREATE POLICY evo_api_company_write ON public.evo_proposals FOR ALL TO autonomous_os_api
+  USING (autonomous_os_internal.can_company(company_id,true))
+  WITH CHECK (autonomous_os_internal.can_company(company_id,true));
+
+DROP POLICY IF EXISTS evo_api_scope ON public.evo_documents;
+DROP POLICY IF EXISTS evo_api_company_read ON public.evo_documents;
+CREATE POLICY evo_api_company_read ON public.evo_documents FOR SELECT TO autonomous_os_api
+  USING (autonomous_os_internal.can_company(company_id,false));
+DROP POLICY IF EXISTS evo_api_company_write ON public.evo_documents;
+CREATE POLICY evo_api_company_write ON public.evo_documents FOR ALL TO autonomous_os_api
+  USING (autonomous_os_internal.can_company(company_id,true))
+  WITH CHECK (autonomous_os_internal.can_company(company_id,true));
+
+DROP POLICY IF EXISTS evo_api_scope ON public.evo_software_products;
+DROP POLICY IF EXISTS evo_api_company_read ON public.evo_software_products;
+CREATE POLICY evo_api_company_read ON public.evo_software_products FOR SELECT TO autonomous_os_api
+  USING (autonomous_os_internal.can_company(company_id,false));
+DROP POLICY IF EXISTS evo_api_company_write ON public.evo_software_products;
+CREATE POLICY evo_api_company_write ON public.evo_software_products FOR ALL TO autonomous_os_api
+  USING (autonomous_os_internal.can_company(company_id,true))
+  WITH CHECK (autonomous_os_internal.can_company(company_id,true));
+
+DROP POLICY IF EXISTS evo_api_scope ON public.evo_proposal_templates;
+DROP POLICY IF EXISTS evo_api_company_read ON public.evo_proposal_templates;
+CREATE POLICY evo_api_company_read ON public.evo_proposal_templates FOR SELECT TO autonomous_os_api
+  USING (autonomous_os_internal.can_company(company_id,false));
+DROP POLICY IF EXISTS evo_api_company_write ON public.evo_proposal_templates;
+CREATE POLICY evo_api_company_write ON public.evo_proposal_templates FOR ALL TO autonomous_os_api
+  USING (autonomous_os_internal.can_company(company_id,true))
+  WITH CHECK (autonomous_os_internal.can_company(company_id,true));
+
+-- Only the owner may administer company grants. A non-owner needs to
+-- read their own grant for the API's explicit authorize_company check.
+DROP POLICY IF EXISTS evo_api_scope ON public.evo_company_memberships;
+DROP POLICY IF EXISTS evo_api_company_grant_read ON public.evo_company_memberships;
+CREATE POLICY evo_api_company_grant_read ON public.evo_company_memberships FOR SELECT TO autonomous_os_api
+  USING (subject=(SELECT current_setting('app.subject',true))
+    OR EXISTS (SELECT 1 FROM public.evo_companies c WHERE c.id=company_id
+      AND autonomous_os_internal.can_manage_workspace(c.workspace_id)));
+DROP POLICY IF EXISTS evo_api_company_grant_insert ON public.evo_company_memberships;
+CREATE POLICY evo_api_company_grant_insert ON public.evo_company_memberships FOR INSERT TO autonomous_os_api
+  WITH CHECK (EXISTS (
+    SELECT 1 FROM public.evo_companies c
+    JOIN public.evo_memberships m ON m.workspace_id=c.workspace_id
+    WHERE c.id=company_id AND m.subject=evo_company_memberships.subject
+      AND autonomous_os_internal.can_manage_workspace(c.workspace_id)));
+DROP POLICY IF EXISTS evo_api_company_grant_delete ON public.evo_company_memberships;
+CREATE POLICY evo_api_company_grant_delete ON public.evo_company_memberships FOR DELETE TO autonomous_os_api
+  USING (EXISTS (SELECT 1 FROM public.evo_companies c WHERE c.id=company_id
+    AND autonomous_os_internal.can_manage_workspace(c.workspace_id)));
+
+-- Preserve append-only audit events and bind the recorded actor to the
+-- authenticated session. A collaborator cannot read another actor's log.
+DROP POLICY IF EXISTS evo_api_scope ON public.evo_audit_events;
+DROP POLICY IF EXISTS evo_api_audit_read ON public.evo_audit_events;
+CREATE POLICY evo_api_audit_read ON public.evo_audit_events FOR SELECT TO autonomous_os_api
+  USING (autonomous_os_internal.can_manage_workspace(workspace_id)
+    OR (workspace_id=NULLIF(current_setting('app.authorized_workspace',true),'')::uuid
+      AND actor_subject=current_setting('app.subject',true)
+      AND EXISTS (SELECT 1 FROM public.evo_memberships m
+        WHERE m.workspace_id=evo_audit_events.workspace_id AND m.subject=evo_audit_events.actor_subject)));
+DROP POLICY IF EXISTS evo_api_audit_insert ON public.evo_audit_events;
+CREATE POLICY evo_api_audit_insert ON public.evo_audit_events FOR INSERT TO autonomous_os_api
+  WITH CHECK (workspace_id=NULLIF(current_setting('app.authorized_workspace',true),'')::uuid
+    AND actor_subject=current_setting('app.subject',true)
+    AND EXISTS (SELECT 1 FROM public.evo_memberships m
+      WHERE m.workspace_id=evo_audit_events.workspace_id AND m.subject=evo_audit_events.actor_subject
+        AND m.role IN ('owner','editor')));
+
 COMMIT;

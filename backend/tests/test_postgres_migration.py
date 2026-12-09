@@ -219,3 +219,50 @@ def test_real_api_role_can_create_and_return_rows_but_cannot_write_other_workspa
             assert db.execute("DELETE FROM evo_project_memberships WHERE project_id=%s AND subject=%s",
                               (pid,guest)).rowcount == 0
             assert db.execute("SELECT id FROM evo_projects WHERE id=%s", (pid,)).fetchone() == (pid,)
+
+
+@pytest.mark.skipif(not os.getenv("MIGRATION_TEST_DATABASE_URL"), reason="Requires disposable PostgreSQL")
+def test_company_viewer_cannot_write_or_escalate_and_audit_is_actor_bound():
+    """Exercise RLS directly, without FastAPI permission checks."""
+    url = os.environ["MIGRATION_TEST_DATABASE_URL"]
+    wid, cid, client, event = (uuid4() for _ in range(4))
+    owner, editor, reader = (str(uuid4()) for _ in range(3))
+    with psycopg.connect(url, autocommit=True) as db:
+        db.execute("INSERT INTO evo_workspaces(id,name) VALUES (%s,'ACL hardening')", (wid,))
+        db.execute("INSERT INTO evo_memberships(workspace_id,subject,role) VALUES "
+                   "(%s,%s,'owner'),(%s,%s,'editor'),(%s,%s,'editor')",
+                   (wid,owner,wid,editor,wid,reader))
+        db.execute("INSERT INTO evo_companies(id,workspace_id,name) VALUES (%s,%s,'ACL company')", (cid,wid))
+        db.execute("INSERT INTO evo_clients(id,company_id,name) VALUES (%s,%s,'Existing client')", (client,cid))
+        with db.transaction():
+            db.execute("SET LOCAL ROLE autonomous_os_api")
+            db.execute("SELECT set_config('app.subject',%s,true)", (owner,))
+            db.execute("SELECT set_config('app.authorized_workspace',%s,true)", (str(wid),))
+            db.execute("INSERT INTO evo_company_memberships(company_id,subject,role) VALUES "
+                       "(%s,%s,'viewer'),(%s,%s,'editor')", (cid,reader,cid,editor))
+            db.execute("INSERT INTO evo_audit_events(id,workspace_id,actor_subject,action,entity_type,entity_id) "
+                       "VALUES (%s,%s,%s,'create','client',%s)", (event,wid,owner,client))
+        with db.transaction():
+            db.execute("SET LOCAL ROLE autonomous_os_api")
+            db.execute("SELECT set_config('app.subject',%s,true)", (reader,))
+            db.execute("SELECT set_config('app.authorized_workspace',%s,true)", (str(wid),))
+            assert db.execute("SELECT name FROM evo_clients WHERE id=%s", (client,)).fetchone() == ("Existing client",)
+            assert db.execute("UPDATE evo_clients SET name='No' WHERE id=%s", (client,)).rowcount == 0
+            assert db.execute("DELETE FROM evo_clients WHERE id=%s", (client,)).rowcount == 0
+            assert db.execute("SELECT subject FROM evo_company_memberships WHERE company_id=%s", (cid,)).fetchall() == [(reader,)]
+            assert db.execute("DELETE FROM evo_company_memberships WHERE company_id=%s AND subject=%s", (cid,reader)).rowcount == 0
+            assert db.execute("SELECT id FROM evo_audit_events WHERE id=%s", (event,)).fetchone() is None
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                with db.transaction():
+                    db.execute("INSERT INTO evo_clients(id,company_id,name) VALUES (%s,%s,'Forbidden')", (uuid4(),cid))
+        with db.transaction():
+            db.execute("SET LOCAL ROLE autonomous_os_api")
+            db.execute("SELECT set_config('app.subject',%s,true)", (editor,))
+            db.execute("SELECT set_config('app.authorized_workspace',%s,true)", (str(wid),))
+            assert db.execute("UPDATE evo_clients SET name='Allowed' WHERE id=%s RETURNING name", (client,)).fetchone() == ("Allowed",)
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                with db.transaction():
+                    db.execute("INSERT INTO evo_audit_events(id,workspace_id,actor_subject,action,entity_type,entity_id) "
+                               "VALUES (%s,%s,%s,'update','client',%s)", (uuid4(),wid,owner,client))
+            db.execute("INSERT INTO evo_audit_events(id,workspace_id,actor_subject,action,entity_type,entity_id) "
+                       "VALUES (%s,%s,%s,'update','client',%s)", (uuid4(),wid,editor,client))
