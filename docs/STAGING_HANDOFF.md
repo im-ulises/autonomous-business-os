@@ -82,3 +82,13 @@ actual deployed assets too; this is not a guarantee about older builds or
 public Git history. Existing UI gaps, OAuth MCP, reviewed import and real
 staging remain explicit review items. CI is not
 independent review or authorization for release.
+
+### Artifact inspection
+
+The frontend CI includes a post-build scan of generated output directories
+for legacy-specific identifiers and client seed markers. The check fails
+if no compiled JavaScript is found, so a changed bundler output path cannot
+silently pass. It supplements the source import graph; it does not prove
+that every possible confidential string is absent or remove old deployments.
+Review public repository contents and historical preview deployments
+separately before introducing real company data.
