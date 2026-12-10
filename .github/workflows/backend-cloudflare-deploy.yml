@@ -1,8 +1,15 @@
 name: Deploy Python Workers to staging (manual and gated)
 on:
   workflow_dispatch:
+    inputs:
+      reviewed_sha:
+        description: "Exact independently reviewed commit SHA"
+        required: true
+        type: string
 permissions:
   contents: read
+  pull-requests: read
+  checks: read
 concurrency:
   group: autonomous-os-python-api-staging
   cancel-in-progress: false
@@ -32,6 +39,12 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.13"
+      - name: Require reviewed SHA and green checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+          RELEASE_PR: ${{ vars.AUTONOMOUS_RELEASE_PR || '31' }}
+        run: python3 scripts/staging_review_gate.py
       - name: Require all real staging provisioning before release
         shell: bash
         run: |
@@ -42,7 +55,20 @@ jobs:
               exit 1
             fi
           done
-          [[ "$DB_EXPECTED_LOGIN" != "postgres" && "$DB_EXPECTED_LOGIN" != "service_role" ]] || exit 1
+          [[ "$DB_EXPECTED_LOGIN" == "autonomous_os_login" ]] || exit 1
+          [[ "$JWT_AUDIENCE" == "authenticated" ]] || exit 1
+          python3 - <<'PY'
+          import os
+          from urllib.parse import urlsplit
+          issuer=os.environ["JWT_ISSUER"].rstrip("/")
+          u=urlsplit(issuer)
+          assert u.scheme=="https" and u.hostname and not u.username and not u.password
+          assert os.environ["JWT_JWKS_URL"]==issuer+"/.well-known/jwks.json"
+          for origin in os.environ["CORS_ORIGINS"].split(","):
+              u=urlsplit(origin.strip())
+              assert u.scheme=="https" and u.hostname and not u.username and not u.password
+              assert not u.path and not u.query and not u.fragment and "*" not in origin
+          PY
       - name: Require Hyperdrive query cache disabled for tenant RLS
         shell: bash
         run: |
