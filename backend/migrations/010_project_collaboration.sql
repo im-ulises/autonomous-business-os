@@ -413,4 +413,84 @@ CREATE POLICY evo_api_audit_insert ON public.evo_audit_events FOR INSERT TO auto
       WHERE m.workspace_id=evo_audit_events.workspace_id AND m.subject=evo_audit_events.actor_subject
         AND m.role IN ('owner','editor')));
 
+-- Inherit company ACL for nested business records, not just parent visibility.
+DROP POLICY IF EXISTS evo_api_scope ON public.evo_software_phases;
+DROP POLICY IF EXISTS evo_api_child_read ON public.evo_software_phases;
+CREATE POLICY evo_api_child_read ON public.evo_software_phases FOR SELECT TO autonomous_os_api
+  USING (EXISTS (SELECT 1 FROM public.evo_software_products p WHERE p.id=evo_software_phases.software_id
+    AND autonomous_os_internal.can_company(p.company_id,false)));
+DROP POLICY IF EXISTS evo_api_child_write ON public.evo_software_phases;
+CREATE POLICY evo_api_child_write ON public.evo_software_phases FOR ALL TO autonomous_os_api
+  USING (EXISTS (SELECT 1 FROM public.evo_software_products p WHERE p.id=evo_software_phases.software_id
+    AND autonomous_os_internal.can_company(p.company_id,true)))
+  WITH CHECK (EXISTS (SELECT 1 FROM public.evo_software_products p WHERE p.id=evo_software_phases.software_id
+    AND autonomous_os_internal.can_company(p.company_id,true)));
+
+DROP POLICY IF EXISTS evo_api_scope ON public.evo_software_milestones;
+DROP POLICY IF EXISTS evo_api_child_read ON public.evo_software_milestones;
+CREATE POLICY evo_api_child_read ON public.evo_software_milestones FOR SELECT TO autonomous_os_api
+  USING (EXISTS (SELECT 1 FROM public.evo_software_phases ph JOIN public.evo_software_products p ON p.id=ph.software_id WHERE ph.id=evo_software_milestones.phase_id
+    AND autonomous_os_internal.can_company(p.company_id,false)));
+DROP POLICY IF EXISTS evo_api_child_write ON public.evo_software_milestones;
+CREATE POLICY evo_api_child_write ON public.evo_software_milestones FOR ALL TO autonomous_os_api
+  USING (EXISTS (SELECT 1 FROM public.evo_software_phases ph JOIN public.evo_software_products p ON p.id=ph.software_id WHERE ph.id=evo_software_milestones.phase_id
+    AND autonomous_os_internal.can_company(p.company_id,true)))
+  WITH CHECK (EXISTS (SELECT 1 FROM public.evo_software_phases ph JOIN public.evo_software_products p ON p.id=ph.software_id WHERE ph.id=evo_software_milestones.phase_id
+    AND autonomous_os_internal.can_company(p.company_id,true)));
+
+DROP POLICY IF EXISTS evo_api_scope ON public.evo_department_lessons;
+DROP POLICY IF EXISTS evo_api_child_read ON public.evo_department_lessons;
+CREATE POLICY evo_api_child_read ON public.evo_department_lessons FOR SELECT TO autonomous_os_api
+  USING (EXISTS (SELECT 1 FROM public.evo_departments d WHERE d.id=evo_department_lessons.department_id
+    AND autonomous_os_internal.can_company(d.company_id,false)));
+DROP POLICY IF EXISTS evo_api_child_write ON public.evo_department_lessons;
+CREATE POLICY evo_api_child_write ON public.evo_department_lessons FOR ALL TO autonomous_os_api
+  USING (EXISTS (SELECT 1 FROM public.evo_departments d WHERE d.id=evo_department_lessons.department_id
+    AND autonomous_os_internal.can_company(d.company_id,true)))
+  WITH CHECK (EXISTS (SELECT 1 FROM public.evo_departments d WHERE d.id=evo_department_lessons.department_id
+    AND autonomous_os_internal.can_company(d.company_id,true)));
+
+DROP POLICY IF EXISTS evo_api_scope ON public.evo_proposal_line_items;
+DROP POLICY IF EXISTS evo_api_child_read ON public.evo_proposal_line_items;
+CREATE POLICY evo_api_child_read ON public.evo_proposal_line_items FOR SELECT TO autonomous_os_api
+  USING (EXISTS (SELECT 1 FROM public.evo_proposals p WHERE p.id=evo_proposal_line_items.proposal_id
+    AND autonomous_os_internal.can_company(p.company_id,false)));
+DROP POLICY IF EXISTS evo_api_child_write ON public.evo_proposal_line_items;
+CREATE POLICY evo_api_child_write ON public.evo_proposal_line_items FOR ALL TO autonomous_os_api
+  USING (EXISTS (SELECT 1 FROM public.evo_proposals p WHERE p.id=evo_proposal_line_items.proposal_id
+    AND autonomous_os_internal.can_company(p.company_id,true)))
+  WITH CHECK (EXISTS (SELECT 1 FROM public.evo_proposals p WHERE p.id=evo_proposal_line_items.proposal_id
+    AND autonomous_os_internal.can_company(p.company_id,true)));
+
+DROP POLICY IF EXISTS evo_api_scope ON public.evo_software_acceptances;
+DROP POLICY IF EXISTS evo_api_review_read ON public.evo_software_acceptances;
+CREATE POLICY evo_api_review_read ON public.evo_software_acceptances FOR SELECT TO autonomous_os_api
+  USING (EXISTS (SELECT 1 FROM public.evo_software_milestones m JOIN public.evo_software_phases ph ON ph.id=m.phase_id JOIN public.evo_software_products p ON p.id=ph.software_id
+    WHERE m.id=evo_software_acceptances.milestone_id AND autonomous_os_internal.can_company(p.company_id,false)));
+DROP POLICY IF EXISTS evo_api_review_insert ON public.evo_software_acceptances;
+CREATE POLICY evo_api_review_insert ON public.evo_software_acceptances FOR INSERT TO autonomous_os_api
+  WITH CHECK (reviewer_subject=current_setting('app.subject',true)
+    AND EXISTS (SELECT 1 FROM public.evo_software_milestones m JOIN public.evo_software_phases ph ON ph.id=m.phase_id JOIN public.evo_software_products p ON p.id=ph.software_id
+      JOIN public.evo_companies c ON c.id=p.company_id
+      WHERE m.id=evo_software_acceptances.milestone_id AND autonomous_os_internal.can_manage_workspace(c.workspace_id)));
+
+DROP POLICY IF EXISTS evo_api_scope ON public.evo_proposal_approval_snapshots;
+DROP POLICY IF EXISTS evo_api_review_read ON public.evo_proposal_approval_snapshots;
+CREATE POLICY evo_api_review_read ON public.evo_proposal_approval_snapshots FOR SELECT TO autonomous_os_api
+  USING (EXISTS (SELECT 1 FROM public.evo_proposals p
+    WHERE p.id=evo_proposal_approval_snapshots.proposal_id AND autonomous_os_internal.can_company(p.company_id,false)));
+DROP POLICY IF EXISTS evo_api_review_insert ON public.evo_proposal_approval_snapshots;
+CREATE POLICY evo_api_review_insert ON public.evo_proposal_approval_snapshots FOR INSERT TO autonomous_os_api
+  WITH CHECK (approved_by=current_setting('app.subject',true)
+    AND EXISTS (SELECT 1 FROM public.evo_proposals p
+      JOIN public.evo_companies c ON c.id=p.company_id
+      WHERE p.id=evo_proposal_approval_snapshots.proposal_id AND autonomous_os_internal.can_manage_workspace(c.workspace_id)));
+
+-- Import mappings are administrative state, never general workspace data.
+DROP POLICY IF EXISTS evo_api_scope ON public.evo_legacy_import_ids;
+DROP POLICY IF EXISTS evo_api_import_owner ON public.evo_legacy_import_ids;
+CREATE POLICY evo_api_import_owner ON public.evo_legacy_import_ids FOR ALL TO autonomous_os_api
+  USING (autonomous_os_internal.can_manage_workspace(workspace_id))
+  WITH CHECK (autonomous_os_internal.can_manage_workspace(workspace_id));
+
 COMMIT;

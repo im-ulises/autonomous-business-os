@@ -266,3 +266,56 @@ def test_company_viewer_cannot_write_or_escalate_and_audit_is_actor_bound():
                                "VALUES (%s,%s,%s,'update','client',%s)", (uuid4(),wid,owner,client))
             db.execute("INSERT INTO evo_audit_events(id,workspace_id,actor_subject,action,entity_type,entity_id) "
                        "VALUES (%s,%s,%s,'update','client',%s)", (uuid4(),wid,editor,client))
+
+
+@pytest.mark.skipif(not os.getenv("MIGRATION_TEST_DATABASE_URL"), reason="Requires disposable PostgreSQL")
+def test_nested_company_records_and_owner_only_review_rls():
+    url = os.environ["MIGRATION_TEST_DATABASE_URL"]
+    wid, cid, product, phase, milestone = (uuid4() for _ in range(5))
+    owner, editor, reader = (str(uuid4()) for _ in range(3))
+    with psycopg.connect(url, autocommit=True) as db:
+        db.execute("INSERT INTO evo_workspaces(id,name) VALUES (%s,'Nested ACL')", (wid,))
+        db.execute("INSERT INTO evo_memberships(workspace_id,subject,role) VALUES "
+                   "(%s,%s,'owner'),(%s,%s,'editor'),(%s,%s,'editor')",
+                   (wid,owner,wid,editor,wid,reader))
+        db.execute("INSERT INTO evo_companies(id,workspace_id,name) VALUES (%s,%s,'Nested company')", (cid,wid))
+        db.execute("INSERT INTO evo_company_memberships(company_id,subject,role) VALUES "
+                   "(%s,%s,'viewer'),(%s,%s,'editor')", (cid,reader,cid,editor))
+        db.execute("INSERT INTO evo_software_products(id,company_id,name) VALUES (%s,%s,'Software')", (product,cid))
+        db.execute("INSERT INTO evo_software_phases(id,software_id,title) VALUES (%s,%s,'Phase')", (phase,product))
+        db.execute("INSERT INTO evo_software_milestones(id,phase_id,title) VALUES (%s,%s,'Milestone')", (milestone,phase))
+        def context(subject):
+            db.execute("SET LOCAL ROLE autonomous_os_api")
+            db.execute("SELECT set_config('app.subject',%s,true)", (subject,))
+            db.execute("SELECT set_config('app.authorized_workspace',%s,true)", (str(wid),))
+        def review(subject):
+            db.execute("INSERT INTO evo_software_acceptances(id,milestone_id,level,summary,evidence_url,reviewer_subject) "
+                       "VALUES (%s,%s,'accepted','Reviewed','https://example.com/evidence',%s)", (uuid4(),milestone,subject))
+        with db.transaction():
+            context(reader)
+            assert db.execute("SELECT title FROM evo_software_phases WHERE id=%s", (phase,)).fetchone() == ("Phase",)
+            assert db.execute("UPDATE evo_software_phases SET title='Denied' WHERE id=%s", (phase,)).rowcount == 0
+            assert db.execute("DELETE FROM evo_software_milestones WHERE id=%s", (milestone,)).rowcount == 0
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                with db.transaction():
+                    db.execute("INSERT INTO evo_software_milestones(id,phase_id,title) VALUES (%s,%s,'Denied')", (uuid4(),phase))
+        with db.transaction():
+            context(editor)
+            assert db.execute("UPDATE evo_software_milestones SET title='Edited' WHERE id=%s RETURNING title", (milestone,)).fetchone() == ("Edited",)
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                with db.transaction():
+                    review(editor)
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                with db.transaction():
+                    db.execute("INSERT INTO evo_legacy_import_ids(workspace_id,entity_type,legacy_id,entity_uuid) VALUES (%s,'task','legacy',%s)", (wid,uuid4()))
+        with db.transaction():
+            context(owner)
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                with db.transaction():
+                    review(editor)
+            review(owner)
+            db.execute("INSERT INTO evo_legacy_import_ids(workspace_id,entity_type,legacy_id,entity_uuid) VALUES (%s,'task','legacy',%s)", (wid,uuid4()))
+        with db.transaction():
+            context(reader)
+            assert db.execute("SELECT reviewer_subject FROM evo_software_acceptances WHERE milestone_id=%s", (milestone,)).fetchall() == [(owner,)]
+            assert db.execute("SELECT legacy_id FROM evo_legacy_import_ids WHERE workspace_id=%s", (wid,)).fetchall() == []
