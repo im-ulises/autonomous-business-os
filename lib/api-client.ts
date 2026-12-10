@@ -19,6 +19,14 @@ export type ApiClient = {
 };
 export type ApiClientPatch = Partial<Omit<ApiClient, "id" | "company_id" | "created_at">>;
 export type ApiClientCreate = Pick<ApiClient,"company_id" | "name"> & ApiClientPatch;
+export type ApiDocument = {
+  id: string; company_id: string; project_id: string | null;
+  title: string; markdown: string; revision: number; created_at: string; updated_at: string;
+};
+export type ApiBrandSheet = {
+  id: string; company_id: string; client_id: string | null;
+  title: string; guide: Record<string, unknown>; revision: number; updated_at: string;
+};
 export type ApiProject = {
   id: string; company_id: string; name: string; description: string;
   stage: Project["stage"]; created_at: string; archived_at: string | null;
@@ -134,6 +142,7 @@ export class AutonomousApiClient {
       credentials: "omit",
       redirect: "error",
     });
+    if (result.status === 409) throw new Error("Conflicto de revisión: hay una versión más reciente. Conserva tu borrador y actualiza antes de guardar.");
     if (!result.ok) throw new Error("Business OS API responded " + result.status);
     if (result.status === 204) return undefined as T;
     return result.json() as Promise<T>;
@@ -233,6 +242,26 @@ export class AutonomousApiClient {
   updateTaskDetails(workspaceId: string, taskId: string, patch: ApiTaskPatch) {
     return this.request<ApiTask>("v1/workspaces/" + encodeURIComponent(workspaceId) +
       "/tasks/" + encodeURIComponent(taskId), "PATCH", patch);
+  }
+  listDocuments(workspaceId: string, companyId: string) {
+    return this.request<ApiDocument[]>("v1/workspaces/" + encodeURIComponent(workspaceId) +
+      "/documents?company_id=" + encodeURIComponent(companyId));
+  }
+  createDocument(workspaceId: string, payload: Pick<ApiDocument,"company_id"|"title"|"markdown"> & {project_id?:string|null}) {
+    return this.request<ApiDocument>("v1/workspaces/" + encodeURIComponent(workspaceId) + "/documents","POST",payload);
+  }
+  updateDocument(workspaceId: string, id: string, patch: {revision:number;title?:string;markdown?:string}) {
+    return this.request<ApiDocument>("v1/workspaces/" + encodeURIComponent(workspaceId) + "/documents/" + encodeURIComponent(id),"PATCH",patch);
+  }
+  listBrandSheets(workspaceId: string, companyId: string) {
+    return this.request<ApiBrandSheet[]>("v1/workspaces/" + encodeURIComponent(workspaceId) +
+      "/brand-sheets?company_id=" + encodeURIComponent(companyId));
+  }
+  createBrandSheet(workspaceId: string, payload: {company_id:string;client_id?:string|null;name:string;data:Record<string,unknown>}) {
+    return this.request<ApiBrandSheet>("v1/workspaces/" + encodeURIComponent(workspaceId) + "/brand-sheets","POST",payload);
+  }
+  updateBrandSheet(workspaceId: string, id: string, patch: {revision:number;name?:string;data?:Record<string,unknown>}) {
+    return this.request<ApiBrandSheet>("v1/workspaces/" + encodeURIComponent(workspaceId) + "/brand-sheets/" + encodeURIComponent(id),"PATCH",patch);
   }
   listCompanies(workspaceId: string) {
     return this.request<ApiCompany[]>("v1/workspaces/" + encodeURIComponent(workspaceId) + "/companies");
