@@ -535,4 +535,16 @@ DROP TRIGGER IF EXISTS evo_validate_task_assignment ON public.evo_tasks;
 CREATE TRIGGER evo_validate_task_assignment BEFORE INSERT OR UPDATE OF assignee_subject, project_id
   ON public.evo_tasks FOR EACH ROW EXECUTE FUNCTION autonomous_os_internal.validate_task_assignment();
 
+-- Task priorities are independent of project priority. Existing rows default
+-- to normal, and PostgreSQL rejects unknown values independently of FastAPI.
+ALTER TABLE public.evo_tasks ADD COLUMN IF NOT EXISTS priority varchar(20) NOT NULL DEFAULT 'normal';
+DO $task_priority$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint
+    WHERE conrelid='public.evo_tasks'::regclass AND conname='evo_task_priority_check') THEN
+    ALTER TABLE public.evo_tasks ADD CONSTRAINT evo_task_priority_check
+      CHECK (priority IN ('low','normal','high','critical'));
+  END IF;
+END $task_priority$;
+
 COMMIT;

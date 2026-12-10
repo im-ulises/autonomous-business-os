@@ -201,3 +201,46 @@ def test_task_assignment_requires_owner_and_project_write_access():
         assert client.patch(turl,json={"assignee_subject":None}).json()["assignee_subject"] is None
     finally:
         cleanup(engine)
+
+
+def test_my_tasks_only_open_assigned_and_currently_writable_in_priority_order():
+    client, wid, other_wid, engine = make_client()
+    editor = str(uuid4())
+    base = f"/v1/workspaces/{wid}"
+    try:
+        company = client.post(base + "/companies", json={"name":"Team"}).json()
+        project = client.post(base + "/projects", json={"company_id":company["id"],"name":"Work"}).json()
+        purl = base + "/projects/" + project["id"]
+        assert client.post(base + "/members",json={"subject":editor,"role":"editor"}).status_code == 201
+        assert client.post(purl + "/members",json={"subject":editor,"role":"editor"}).status_code == 201
+        def task(title, priority, subject=editor, due=None):
+            result = client.post(base + "/tasks",json={"project_id":project["id"],"title":title,
+                "priority":priority,"assignee_subject":subject,"due_date":due})
+            assert result.status_code == 201, result.text
+            return result.json()
+        late = task("High later","high",due="2027-02-01")
+        early = task("High earlier","high",due="2027-01-01")
+        critical = task("Critical","critical")
+        done = task("Done","critical")
+        task("Owner only","critical","owner")
+        task("Unassigned","critical",None)
+        assert client.patch(base + "/tasks/" + done["id"],json={"status":"done"}).status_code == 200
+        assert client.patch(base + "/tasks/" + late["id"],json={"priority":None}).status_code == 422
+        assert client.patch(base + "/tasks/" + late["id"],json={"priority":"invalid"}).status_code == 422
+        sign_in(editor)
+        result = client.get(base + "/my-tasks")
+        assert result.status_code == 200, result.text
+        assert [row["id"] for row in result.json()] == [critical["id"],early["id"],late["id"]]
+        assert all(row["project_name"] == "Work" for row in result.json())
+        assert [row["id"] for row in client.get(base + "/my-tasks?limit=1&offset=1").json()] == [early["id"]]
+        assert client.get(base + "/my-tasks?limit=101").status_code == 422
+        assert client.get(f"/v1/workspaces/{other_wid}/my-tasks").status_code == 403
+        assert client.patch(base + "/tasks/" + late["id"],json={"priority":"low"}).json()["priority"] == "low"
+        sign_in("owner")
+        assert [row["title"] for row in client.get(base + "/my-tasks").json()] == ["Owner only"]
+        assert client.delete(purl + "/members/" + editor).status_code == 204
+        assert client.post(purl + "/members",json={"subject":editor,"role":"viewer"}).status_code == 201
+        sign_in(editor)
+        assert client.get(base + "/my-tasks").json() == []
+    finally:
+        cleanup(engine)

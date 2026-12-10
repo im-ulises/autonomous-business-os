@@ -3,16 +3,16 @@ import os
 import asyncio
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import select, text, or_, delete
+from sqlalchemy import select, text, or_, delete, case
 from sqlalchemy.orm import Session
 
 from app.db import get_db, get_health_db
 from app.models import AuditEvent, Client, Company, CompanyMembership, Membership, Mission, Project, ProjectMembership, Task, Workspace
 from app.schemas import (
     AuditOut, ClientIn, ClientOut, CompanyIn, CompanyOut, MissionIn, MissionOut,
-    ProjectIn, ProjectOut, ProjectPatch, TaskIn, TaskOut, TaskPatch, WorkspaceOut, CompanyGrantIn, CompanyGrantOut,
+    ProjectIn, ProjectOut, ProjectPatch, TaskIn, TaskOut, TaskPatch, MyTaskOut, WorkspaceOut, CompanyGrantIn, CompanyGrantOut,
     WorkspaceMemberIn, WorkspaceMemberOut, ProjectGrantIn, ProjectGrantOut,
 )
 from app.security import Principal, authorize, authorize_company, authorize_project, authorize_task, get_principal
@@ -257,6 +257,38 @@ def task_assignees(workspace_id: UUID, project_id: UUID,
     return eligible_task_assignees(db, workspace_id, project)
 
 
+@app.get("/v1/workspaces/{workspace_id}/my-tasks", response_model=list[MyTaskOut])
+def my_tasks(workspace_id: UUID, limit: int = Query(100, ge=1, le=100),
+             offset: int = Query(0, ge=0), db: Session = Depends(get_db),
+             actor: Principal = Depends(get_principal)):
+    """Open tasks assigned to the caller, with current project write access.
+
+    PostgreSQL FORCE RLS scopes both tasks and projects; joining companies
+    there would hide project-only guests. The SQLite contract-test adapter
+    enforces the equivalent workspace condition explicitly.
+    """
+    member = authorize(db, workspace_id, actor)
+    if member.role not in ("owner", "editor"):
+        return []
+    query = select(Task, Project.name).join(Project, Project.id == Task.project_id).where(
+        Task.assignee_subject == actor.subject, Task.status != "done")
+    if db.get_bind().dialect.name != "postgresql":
+        query = query.join(Company, Company.id == Project.company_id).where(
+            Company.workspace_id == workspace_id)
+    if member.role == "editor":
+        company_grants = select(CompanyMembership.company_id).where(
+            CompanyMembership.subject == actor.subject, CompanyMembership.role == "editor")
+        project_grants = select(ProjectMembership.project_id).where(
+            ProjectMembership.subject == actor.subject, ProjectMembership.role == "editor")
+        query = query.where(or_(Project.company_id.in_(company_grants), Project.id.in_(project_grants)))
+    order = case((Task.priority == "critical", 0), (Task.priority == "high", 1),
+                 (Task.priority == "normal", 2), else_=3)
+    rows = db.execute(query.order_by(order, Task.due_date.asc().nulls_last(),
+                                     Task.created_at, Task.id).offset(offset).limit(limit)).all()
+    return [MyTaskOut(**TaskOut.model_validate(task).model_dump(), project_name=name)
+            for task, name in rows]
+
+
 @app.get("/v1/workspaces/{workspace_id}/tasks", response_model=list[TaskOut])
 def tasks(workspace_id: UUID, project_id: UUID, db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
     authorize(db, workspace_id, actor)
@@ -292,7 +324,7 @@ def edit_task(workspace_id: UUID, task_id: UUID, payload: TaskPatch, db: Session
         project = project_for(db, workspace_id, task.project_id, actor, write=True)
         validate_assignment(db, workspace_id, project, actor, changes["assignee_subject"])
     for key, value in changes.items():
-        if key in ("title", "status") and value is None:
+        if key in ("title", "status", "priority") and value is None:
             raise HTTPException(status_code=422, detail=f"{key} cannot be null")
         setattr(task, key, value)
     audit(db, workspace_id, actor, "update", "task", task.id)

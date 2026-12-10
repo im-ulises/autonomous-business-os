@@ -101,6 +101,7 @@ class ProjectOut(Out):
 class TaskIn(BaseModel):
     project_id: UUID
     title: str = Field(min_length=1, max_length=240)
+    priority: Priority = "normal"
     due_date: date | None = None
     assignee_subject: str | None = Field(default=None, min_length=1, max_length=255)
 
@@ -108,6 +109,7 @@ class TaskIn(BaseModel):
 class TaskPatch(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=240)
     status: TaskStatus | None = None
+    priority: Priority | None = None
     due_date: date | None = None
     assignee_subject: str | None = Field(default=None, min_length=1, max_length=255)
 
@@ -117,10 +119,15 @@ class TaskOut(Out):
     project_id: UUID
     title: str
     status: TaskStatus
+    priority: Priority
     due_date: date | None
     assignee_subject: str | None
     created_at: datetime
     updated_at: datetime
+
+
+class MyTaskOut(TaskOut):
+    project_name: str
 
 
 class MissionIn(BaseModel):

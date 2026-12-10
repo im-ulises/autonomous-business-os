@@ -6,7 +6,7 @@ import { createBoundTokenProvider, sameScope, type RequestScope } from "@/lib/se
 import {
   AutonomousApiClient, type ApiCompany, type ApiProject, type ApiProjectMember,
   type ApiProjectDetails, type ApiProjectNotesPatch, type ApiProjectPatch, type ApiTaskPatch,
-  type ApiTask, type ApiWorkspaceMember,
+  type ApiTask, type ApiMyTask, type ApiWorkspaceMember,
 } from "@/lib/api-client";
 
 type Workspace = { id: string; name: string; role: "owner" | "editor" | "viewer" };
@@ -35,6 +35,9 @@ export function CollaborationConsole() {
   const [selectedProjectId, setSelectedProjectId] = useState("");
   const [shares, setShares] = useState<ApiProjectMember[]>([]);
   const [tasks, setTasks] = useState<ApiTask[]>([]);
+  const [myTasks, setMyTasks] = useState<ApiMyTask[]>([]);
+  const [myTasksLoading, setMyTasksLoading] = useState(false);
+  const [myTasksError, setMyTasksError] = useState("");
   const [assignees, setAssignees] = useState<ApiWorkspaceMember[]>([]);
   const [projectDetails, setProjectDetails] = useState<ApiProjectDetails | null>(null);
   const [companyName, setCompanyName] = useState("");
@@ -56,6 +59,7 @@ export function CollaborationConsole() {
   const workspaceRequest = useRef(0);
   const projectRequest = useRef(0);
   const taskRequest = useRef(0);
+  const myTaskRequest = useRef(0);
   const subject = session?.user.id || "";
   // Bind the API client to the identity that created it. A callback from
   // an older render must not borrow a newly signed-in account's token.
@@ -85,7 +89,8 @@ export function CollaborationConsole() {
         setIdentityEpoch(scope.current.epoch);
         workspaceRequest.current++; operation.current++;
         setBusy(false); setSent(false);
-        projectRequest.current++; taskRequest.current++;
+        projectRequest.current++; taskRequest.current++; myTaskRequest.current++;
+        setMyTasks([]); setMyTasksLoading(false); setMyTasksError("");
         setWorkspaces([]); setWorkspaceId(""); setCompanies([]); setProjects([]);
         setMembers([]); setSelectedProjectId(""); setTasks([]); setAssignees([]); setShares([]); setProjectDetails(null);
         setCompanyId(""); setCompanyName(""); setProjectName(""); setTaskName("");
@@ -122,7 +127,8 @@ export function CollaborationConsole() {
       ? scope.current.workspace : next[0]?.id || "";
     if (scope.current.workspace !== workspace) {
       scope.current = {...scope.current, subject, workspace, project: ""};
-      projectRequest.current++; taskRequest.current++;
+      projectRequest.current++; taskRequest.current++; myTaskRequest.current++;
+        setMyTasks([]); setMyTasksLoading(false); setMyTasksError("");
       setCompanies([]); setProjects([]); setMembers([]); setTasks([]); setAssignees([]); setShares([]); setProjectDetails(null);
       setSelectedProjectId(""); setCompanyId("");
     }
@@ -198,12 +204,31 @@ export function CollaborationConsole() {
     void refreshSelected().catch(() => { /* current errors are handled in refreshSelected */ });
   }, [refreshSelected]);
 
+  const refreshMine = useCallback(async () => {
+    const matches = () => scope.current.epoch === identityEpoch &&
+      scope.current.subject === subject && scope.current.workspace === workspaceId;
+    if (!api || !subject || !workspaceId || !matches()) return;
+    const request = ++myTaskRequest.current;
+    const current = () => matches() && request === myTaskRequest.current;
+    setMyTasksLoading(true); setMyTasksError("");
+    try {
+      const rows = await api.listMyTasks(workspaceId);
+      if (current()) setMyTasks(rows);
+    } catch (e) {
+      if (current()) { setMyTasks([]); setMyTasksError(String(e)); }
+    } finally {
+      if (current()) setMyTasksLoading(false);
+    }
+  }, [api, subject, workspaceId, identityEpoch]);
+
+  useEffect(() => { void refreshMine(); }, [refreshMine]);
+
   async function perform(fn: () => Promise<unknown>, after?: () => void) {
     const captured = {...scope.current};
     const request = ++operation.current;
     const current = () => request === operation.current && sameScope(captured, scope.current);
     setBusy(true); setError("");
-    try { await fn(); if (current()) after?.(); }
+    try { await fn(); if (current()) { after?.(); await refreshMine(); } }
     catch (e) { if (current()) setError(e instanceof Error ? e.message : String(e)); }
     finally {
       if (request === operation.current && captured.epoch === scope.current.epoch) setBusy(false);
@@ -276,7 +301,8 @@ export function CollaborationConsole() {
           <select id="collab-workspace" value={workspaceId} disabled={busy || loading}
             onChange={e => {
               scope.current = {...scope.current, subject, workspace: e.target.value, project: ""};
-              projectRequest.current++; taskRequest.current++;
+              projectRequest.current++; taskRequest.current++; myTaskRequest.current++;
+        setMyTasks([]); setMyTasksLoading(false); setMyTasksError("");
               setCompanies([]); setProjects([]); setMembers([]); setTasks([]); setAssignees([]); setShares([]); setProjectDetails(null);
               setCompanyId(""); setSelectedProjectId(""); setWorkspaceId(e.target.value);
             }}>
@@ -313,6 +339,18 @@ export function CollaborationConsole() {
                 <div><span>Proyectos visibles</span><strong>{projects.length}</strong></div>
               </div>
               {error && <p role="alert" className="collab-error">{error}</p>}
+              <div className="collab-panel">
+                <div className="collab-section-title">Mis tareas pendientes <span>{myTasks.length}</span></div>
+                <button className="collab-ghost" disabled={busy || myTasksLoading} onClick={() => void refreshMine()}>Actualizar mis tareas</button>
+                {myTasksError ? <p role="alert" className="collab-error">{myTasksError}</p> :
+                  myTasksLoading ? <p className="collab-muted">Sincronizando…</p> :
+                  !myTasks.length ? <p className="collab-muted">No tienes tareas pendientes asignadas con acceso vigente.</p> :
+                  myTasks.map(t => <div className="collab-task" key={t.id}>
+                    <span>{t.title} · {t.project_name}</span>
+                    <span>{t.priority} · {t.due_date || "Sin fecha"}</span>
+                  </div>)}
+                {myTasks.length === 100 && <p className="collab-muted">Mostrando las primeras 100 tareas por prioridad y fecha.</p>}
+              </div>
               {isOwner && <div className="collab-panel">
                 <h2>Administración</h2>
                 <div className="collab-form-row">
@@ -432,6 +470,8 @@ export function CollaborationConsole() {
                   }
                   if (title !== t.title) patch.title = title;
                   if (status !== t.status) patch.status = status;
+                  const priority = String(data.get("priority")) as ApiTask["priority"];
+                  if (priority !== t.priority) patch.priority = priority;
                   if (due_date !== (t.due_date || null)) patch.due_date = due_date;
                   if (!Object.keys(patch).length) return;
                   void perform(async () => {
@@ -444,6 +484,10 @@ export function CollaborationConsole() {
                     <option value="todo">Pendiente</option><option value="doing">En curso</option>
                     <option value="blocked">Bloqueada</option><option value="done">Terminada</option>
                   </select></label>
+                  <label>Prioridad<select name="priority" defaultValue={t.priority}>
+                    <option value="low">Baja</option><option value="normal">Normal</option>
+                    <option value="high">Alta</option><option value="critical">Crítica</option>
+                  </select></label>
                   <label>Fecha de entrega<input name="due_date" type="date" defaultValue={t.due_date || ""}/></label>
                   {isOwner ? <label>Responsable<select name="assignee_subject" defaultValue={t.assignee_subject || ""}>
                     <option value="">Sin asignar</option>
@@ -453,7 +497,7 @@ export function CollaborationConsole() {
                   </select></label> : <span>Responsable: {t.assignee_subject === subject ? "Yo" : t.assignee_subject ? "Otro miembro" : "Sin asignar"}</span>}
                   <button disabled={busy || loading}>Guardar tarea</button>
                 </form> : <div className="collab-task" key={t.id}>
-                  <span>{t.title}</span><span>{t.status} · {t.due_date || "Sin fecha"} · {t.assignee_subject === subject ? "Yo" : t.assignee_subject ? "Otro miembro" : "Sin asignar"}</span>
+                  <span>{t.title}</span><span>{t.status} · {t.priority} · {t.due_date || "Sin fecha"} · {t.assignee_subject === subject ? "Yo" : t.assignee_subject ? "Otro miembro" : "Sin asignar"}</span>
                 </div>)}
                 {mayRequestWrite && <form className="collab-inline" onSubmit={e => {
                   e.preventDefault();
@@ -463,12 +507,17 @@ export function CollaborationConsole() {
                   const due_date = String(data.get("due_date") || "") || null;
                   void perform(async () => {
                     await liveApi.createTaskWithDetails(workspaceId,{project_id:selected.id,title,due_date,
+                      priority: String(data.get("priority")) as ApiTask["priority"],
                       ...(isOwner ? {assignee_subject: String(data.get("assignee_subject") || "") || null} : {})});
                     await refreshSelected();
                   }, () => setTaskName(""));
                 }}>
                   <input required maxLength={240} value={taskName} onChange={e => setTaskName(e.target.value)} placeholder="Nueva tarea"/>
                   <input name="due_date" type="date" aria-label="Fecha de entrega de nueva tarea"/>
+                  <select name="priority" defaultValue="normal" aria-label="Prioridad de nueva tarea">
+                    <option value="low">Baja</option><option value="normal">Normal</option>
+                    <option value="high">Alta</option><option value="critical">Crítica</option>
+                  </select>
                   {isOwner && <select name="assignee_subject" aria-label="Responsable de nueva tarea">
                     <option value="">Sin asignar</option>
                     {assignees.map(m => <option key={m.subject} value={m.subject}>{m.subject === subject ? "Yo" : m.subject.slice(0,8) + "…"}</option>)}
