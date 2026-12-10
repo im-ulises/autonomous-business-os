@@ -58,3 +58,25 @@ https://py.sdk.modelcontextprotocol.io/run/asgi/. The 2026-07-28 revision
 and legacy negotiation are delegated to the SDK; actual ChatGPT client
 compatibility must still be verified. Do not include the SDK in the
 Cloudflare API runtime until its separate deployment compatibility passes.
+
+## Resource-bound JWT verification
+
+app/mcp_auth.py adds a native verifier for asymmetric RS256/ES256 JWTs.
+It requires an exact issuer and single MCP-resource audience, a configured
+OAuth client allowlist, canonical user UUID, authenticated role, exact read
+scope and short lifetime (at most 15 minutes). It rejects token-provided key
+URLs and uses only configured issuer-host JWKS. Network/key errors fail closed.
+The tests sign synthetic JWTs and exercise positive/negative claims for both
+algorithms. It is not mounted or wired into live configuration.
+
+Supabase's OAuth documentation currently describes the default audience as
+"authenticated" and standard OIDC scopes, with custom claims via token hooks.
+Do not assume a hook alone implements RFC 8707, consent, scope or token
+exchange. A real authorization server must prove resource binding and grant
+semantics, and a separate per-user API delegation mechanism must be designed
+and tested. No forwarding of MCP tokens to the REST API; do not weaken its
+browser JWT audience. Revocation, bounded JWKS refresh/rate limits and real
+client flow remain blockers.
+
+References: https://supabase.com/docs/guides/auth/oauth-server/oauth-flows
+and https://supabase.com/docs/guides/auth/oauth-server/token-security .
