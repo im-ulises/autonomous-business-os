@@ -14,6 +14,7 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.models import Membership, Company, CompanyMembership, Project, ProjectMembership, Task
+from app.delegation import DELEGATION_TYPE, verify_assertion
 
 bearer = HTTPBearer(auto_error=False)
 
@@ -21,6 +22,7 @@ bearer = HTTPBearer(auto_error=False)
 @dataclass(frozen=True)
 class Principal:
     subject: str
+    delegated_read_only: bool = False
 
 
 @lru_cache(maxsize=1)
@@ -86,6 +88,20 @@ async def get_principal(
         raise HTTPException(status_code=401, detail="Bearer token required",
                             headers={"WWW-Authenticate": "Bearer"})
     try:
+        header = jwt.get_unverified_header(credentials.credentials)
+        if header.get("typ") == DELEGATION_TYPE:
+            if config("MCP_DELEGATION_ENABLED") != "true":
+                raise ValueError("Delegated access disabled")
+            delegation_issuer = config("MCP_DELEGATION_ISSUER")
+            delegation_audience = config("MCP_DELEGATION_AUDIENCE")
+            if delegation_issuer == issuer or delegation_audience == audience:
+                raise ValueError("Distinct delegation credentials required")
+            subject = verify_assertion(credentials.credentials,
+                issuer=delegation_issuer, audience=delegation_audience,
+                public_key=config("MCP_DELEGATION_PUBLIC_KEY"),
+                method=request.method, path=request.scope["path"],
+                query=request.scope.get("query_string", b""))
+            return Principal(subject=subject, delegated_read_only=True)
         if env is not None:
             key = await _worker_signing_key(credentials.credentials, jwks_url)
         else:
@@ -107,6 +123,8 @@ async def get_principal(
 
 
 def authorize(db: Session, workspace_id: UUID, principal: Principal, *, write: bool = False, owner: bool = False) -> Membership:
+    if principal.delegated_read_only and write:
+        raise HTTPException(status_code=403, detail="Delegated access is read-only")
     membership = db.get(Membership, (workspace_id, principal.subject))
     if membership is None:
         raise HTTPException(status_code=403, detail="No access to this workspace")

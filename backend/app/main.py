@@ -40,7 +40,10 @@ _worker_db_lock = asyncio.Lock()
 async def worker_runtime_middleware(request: Request, call_next):
     env = request.scope.get("env")
     if env is None:
-        return await call_next(request)  # Native CPython's CORSMiddleware still applies.
+        response = await call_next(request)  # Native CPython's CORSMiddleware still applies.
+        if request.url.path.startswith("/v1/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
 
     origin = request.headers.get("origin", "")
     origins = [item.strip() for item in str(getattr(env, "CORS_ORIGINS", "") or "").split(",")

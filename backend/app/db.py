@@ -76,6 +76,8 @@ def get_db(request: Request, actor: Principal = Depends(get_principal)) -> Gener
     try:
         with factory() as db:
             try:
+                if actor.delegated_read_only:
+                    db.execute(text("SET TRANSACTION READ ONLY"))
                 _prepare(db, login)
                 db.execute(text("SELECT set_config('app.subject', :subject, true)"),
                            {"subject": actor.subject})
