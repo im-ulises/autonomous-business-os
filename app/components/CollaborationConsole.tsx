@@ -35,6 +35,7 @@ export function CollaborationConsole() {
   const [selectedProjectId, setSelectedProjectId] = useState("");
   const [shares, setShares] = useState<ApiProjectMember[]>([]);
   const [tasks, setTasks] = useState<ApiTask[]>([]);
+  const [assignees, setAssignees] = useState<ApiWorkspaceMember[]>([]);
   const [projectDetails, setProjectDetails] = useState<ApiProjectDetails | null>(null);
   const [companyName, setCompanyName] = useState("");
   const [projectName, setProjectName] = useState("");
@@ -86,7 +87,7 @@ export function CollaborationConsole() {
         setBusy(false); setSent(false);
         projectRequest.current++; taskRequest.current++;
         setWorkspaces([]); setWorkspaceId(""); setCompanies([]); setProjects([]);
-        setMembers([]); setSelectedProjectId(""); setTasks([]); setShares([]); setProjectDetails(null);
+        setMembers([]); setSelectedProjectId(""); setTasks([]); setAssignees([]); setShares([]); setProjectDetails(null);
         setCompanyId(""); setCompanyName(""); setProjectName(""); setTaskName("");
         setNewMemberId(""); setShareSubject(""); setError(""); setLoading(false);
       }
@@ -122,7 +123,7 @@ export function CollaborationConsole() {
     if (scope.current.workspace !== workspace) {
       scope.current = {...scope.current, subject, workspace, project: ""};
       projectRequest.current++; taskRequest.current++;
-      setCompanies([]); setProjects([]); setMembers([]); setTasks([]); setShares([]); setProjectDetails(null);
+      setCompanies([]); setProjects([]); setMembers([]); setTasks([]); setAssignees([]); setShares([]); setProjectDetails(null);
       setSelectedProjectId(""); setCompanyId("");
     }
     setWorkspaces(next);
@@ -157,12 +158,12 @@ export function CollaborationConsole() {
       setMembers(memberRows);
       if (!merged.has(scope.current.project)) {
         scope.current.project = ""; taskRequest.current++;
-        setSelectedProjectId(""); setTasks([]); setShares([]); setProjectDetails(null);
+        setSelectedProjectId(""); setTasks([]); setAssignees([]); setShares([]); setProjectDetails(null);
       }
     } catch (e) {
       if (current()) { setCompanies([]); setProjects([]); setMembers([]);
         scope.current.project = ""; taskRequest.current++;
-        setSelectedProjectId(""); setTasks([]); setShares([]); setProjectDetails(null); setError(String(e)); throw e; }
+        setSelectedProjectId(""); setTasks([]); setAssignees([]); setShares([]); setProjectDetails(null); setError(String(e)); throw e; }
     } finally {
       if (current()) setLoading(false);
     }
@@ -180,19 +181,20 @@ export function CollaborationConsole() {
     const request = ++taskRequest.current;
     const current = () => matches() && request === taskRequest.current;
     try {
-      const [rows, grants, details] = await Promise.all([
+      const [rows, grants, details, eligible] = await Promise.all([
         api.listTasks(workspaceId, selectedProjectId),
         isOwner ? api.listProjectMembers(workspaceId, selectedProjectId) : Promise.resolve([]),
         api.getProjectDetails(workspaceId, selectedProjectId),
+        isOwner ? api.listTaskAssignees(workspaceId, selectedProjectId) : Promise.resolve([]),
       ]);
-      if (current()) { setTasks(rows); setShares(grants); setProjectDetails(details); }
+      if (current()) { setTasks(rows); setShares(grants); setProjectDetails(details); setAssignees(eligible); }
     } catch (e) {
-      if (current()) { setTasks([]); setShares([]); setProjectDetails(null); setError(String(e)); throw e; }
+      if (current()) { setTasks([]); setAssignees([]); setShares([]); setProjectDetails(null); setError(String(e)); throw e; }
     }
   }, [api, workspaceId, selectedProjectId, isOwner, subject, identityEpoch]);
 
   useEffect(() => {
-    if (!selectedProjectId) { setTasks([]); setShares([]); setProjectDetails(null); return; }
+    if (!selectedProjectId) { setTasks([]); setAssignees([]); setShares([]); setProjectDetails(null); return; }
     void refreshSelected().catch(() => { /* current errors are handled in refreshSelected */ });
   }, [refreshSelected]);
 
@@ -275,7 +277,7 @@ export function CollaborationConsole() {
             onChange={e => {
               scope.current = {...scope.current, subject, workspace: e.target.value, project: ""};
               projectRequest.current++; taskRequest.current++;
-              setCompanies([]); setProjects([]); setMembers([]); setTasks([]); setShares([]); setProjectDetails(null);
+              setCompanies([]); setProjects([]); setMembers([]); setTasks([]); setAssignees([]); setShares([]); setProjectDetails(null);
               setCompanyId(""); setSelectedProjectId(""); setWorkspaceId(e.target.value);
             }}>
             {workspaces.map(w => <option key={w.id} value={w.id}>{w.name} · {w.role}</option>)}
@@ -286,7 +288,7 @@ export function CollaborationConsole() {
             <button key={p.id} className={"collab-project" + (selectedProjectId === p.id ? " active" : "")}
               disabled={busy || loading || selectedProjectId === p.id} onClick={() => {
                 scope.current.project = p.id; taskRequest.current++;
-                setTasks([]); setShares([]); setProjectDetails(null); setTaskName(""); setSelectedProjectId(p.id);
+                setTasks([]); setAssignees([]); setShares([]); setProjectDetails(null); setTaskName(""); setSelectedProjectId(p.id);
               }}>
               <strong>{p.name}</strong><small>{companies.find(c => c.id === p.company_id)?.name || "Proyecto compartido"}</small>
             </button>
@@ -424,6 +426,10 @@ export function CollaborationConsole() {
                   const status = String(data.get("status")) as ApiTask["status"];
                   const due_date = String(data.get("due_date") || "") || null;
                   const patch: ApiTaskPatch = {};
+                  if (isOwner) {
+                    const assignee = String(data.get("assignee_subject") || "") || null;
+                    if (assignee !== t.assignee_subject) patch.assignee_subject = assignee;
+                  }
                   if (title !== t.title) patch.title = title;
                   if (status !== t.status) patch.status = status;
                   if (due_date !== (t.due_date || null)) patch.due_date = due_date;
@@ -439,9 +445,15 @@ export function CollaborationConsole() {
                     <option value="blocked">Bloqueada</option><option value="done">Terminada</option>
                   </select></label>
                   <label>Fecha de entrega<input name="due_date" type="date" defaultValue={t.due_date || ""}/></label>
+                  {isOwner ? <label>Responsable<select name="assignee_subject" defaultValue={t.assignee_subject || ""}>
+                    <option value="">Sin asignar</option>
+                    {t.assignee_subject && !assignees.some(m => m.subject === t.assignee_subject) &&
+                      <option value={t.assignee_subject}>Responsable sin acceso vigente</option>}
+                    {assignees.map(m => <option key={m.subject} value={m.subject}>{m.subject === subject ? "Yo" : m.subject.slice(0,8) + "…"}</option>)}
+                  </select></label> : <span>Responsable: {t.assignee_subject === subject ? "Yo" : t.assignee_subject ? "Otro miembro" : "Sin asignar"}</span>}
                   <button disabled={busy || loading}>Guardar tarea</button>
                 </form> : <div className="collab-task" key={t.id}>
-                  <span>{t.title}</span><span>{t.status} · {t.due_date || "Sin fecha"}</span>
+                  <span>{t.title}</span><span>{t.status} · {t.due_date || "Sin fecha"} · {t.assignee_subject === subject ? "Yo" : t.assignee_subject ? "Otro miembro" : "Sin asignar"}</span>
                 </div>)}
                 {mayRequestWrite && <form className="collab-inline" onSubmit={e => {
                   e.preventDefault();
@@ -450,12 +462,17 @@ export function CollaborationConsole() {
                   if (!title) { setError("El título es obligatorio."); return; }
                   const due_date = String(data.get("due_date") || "") || null;
                   void perform(async () => {
-                    await liveApi.createTaskWithDetails(workspaceId,{project_id:selected.id,title,due_date});
+                    await liveApi.createTaskWithDetails(workspaceId,{project_id:selected.id,title,due_date,
+                      ...(isOwner ? {assignee_subject: String(data.get("assignee_subject") || "") || null} : {})});
                     await refreshSelected();
                   }, () => setTaskName(""));
                 }}>
                   <input required maxLength={240} value={taskName} onChange={e => setTaskName(e.target.value)} placeholder="Nueva tarea"/>
                   <input name="due_date" type="date" aria-label="Fecha de entrega de nueva tarea"/>
+                  {isOwner && <select name="assignee_subject" aria-label="Responsable de nueva tarea">
+                    <option value="">Sin asignar</option>
+                    {assignees.map(m => <option key={m.subject} value={m.subject}>{m.subject === subject ? "Yo" : m.subject.slice(0,8) + "…"}</option>)}
+                  </select>}
                   <button disabled={busy || loading}>Agregar tarea</button>
                 </form>}
               </div>}

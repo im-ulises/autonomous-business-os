@@ -102,12 +102,14 @@ class TaskIn(BaseModel):
     project_id: UUID
     title: str = Field(min_length=1, max_length=240)
     due_date: date | None = None
+    assignee_subject: str | None = Field(default=None, min_length=1, max_length=255)
 
 
 class TaskPatch(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=240)
     status: TaskStatus | None = None
     due_date: date | None = None
+    assignee_subject: str | None = Field(default=None, min_length=1, max_length=255)
 
 
 class TaskOut(Out):
@@ -116,6 +118,7 @@ class TaskOut(Out):
     title: str
     status: TaskStatus
     due_date: date | None
+    assignee_subject: str | None
     created_at: datetime
     updated_at: datetime
 

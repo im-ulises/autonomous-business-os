@@ -26,6 +26,7 @@ export type ApiProject = {
 export type ApiTask = {
   id: string; project_id: string; title: string;
   status: "todo" | "doing" | "blocked" | "done";
+  assignee_subject: string | null;
   due_date?: string | null; created_at: string; updated_at: string;
 };
 export type ApiProjectDetails = {
@@ -39,9 +40,9 @@ export type ApiProjectNotesPatch = Partial<Pick<ApiProjectDetails, "brief" | "no
 export type ApiProjectPatch = Partial<Pick<ApiProject,
   "name" | "description" | "stage" | "priority" | "due_date" | "client_id"
 >>;
-export type ApiTaskPatch = Partial<Pick<ApiTask, "title" | "status" | "due_date">>;
+export type ApiTaskPatch = Partial<Pick<ApiTask, "title" | "status" | "due_date" | "assignee_subject">>;
 export type ApiProjectCreate = Pick<ApiProject, "company_id" | "name"> & ApiProjectPatch;
-export type ApiTaskCreate = Pick<ApiTask, "project_id" | "title"> & Pick<Partial<ApiTask>, "due_date">;
+export type ApiTaskCreate = Pick<ApiTask, "project_id" | "title"> & Pick<Partial<ApiTask>, "due_date" | "assignee_subject">;
 
 export type ApiMission = {
   id: string; company_id: string; project_id?: string | null;
@@ -189,6 +190,10 @@ export class AutonomousApiClient {
   updateProject(workspaceId: string, projectId: string, patch: ApiProjectPatch) {
     return this.request<ApiProject>("v1/workspaces/" + encodeURIComponent(workspaceId) +
       "/projects/" + encodeURIComponent(projectId), "PATCH", patch);
+  }
+  listTaskAssignees(workspaceId: string, projectId: string) {
+    return this.request<ApiWorkspaceMember[]>("v1/workspaces/" + encodeURIComponent(workspaceId) +
+      "/projects/" + encodeURIComponent(projectId) + "/task-assignees");
   }
   listTasks(workspaceId: string, projectId: string) {
     return this.request<ApiTask[]>("v1/workspaces/" + encodeURIComponent(workspaceId) +

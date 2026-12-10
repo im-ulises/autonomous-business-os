@@ -166,3 +166,38 @@ def test_project_and_task_roundtrip_respects_project_sharing_and_revocation():
         assert client.patch(task_url, json={"status": "done"}).status_code == 403
     finally:
         cleanup(engine)
+
+
+def test_task_assignment_requires_owner_and_project_write_access():
+    client, wid, _, engine = make_client()
+    editor, reader, unrelated = (str(uuid4()) for _ in range(3))
+    base = f"/v1/workspaces/{wid}"
+    try:
+        company = client.post(base + "/companies", json={"name":"Team"}).json()
+        project = client.post(base + "/projects", json={"company_id":company["id"],"name":"Work"}).json()
+        purl = base + "/projects/" + project["id"]
+        for subject in (editor, reader, unrelated):
+            assert client.post(base + "/members", json={"subject":subject,"role":"editor"}).status_code == 201
+        for subject, role in ((editor,"editor"),(reader,"viewer")):
+            assert client.post(purl + "/members",json={"subject":subject,"role":role}).status_code == 201
+        assert {m["subject"] for m in client.get(purl + "/task-assignees").json()} == {"owner",editor}
+        for subject in (reader, unrelated, "other"):
+            assert client.post(base + "/tasks",json={"project_id":project["id"],"title":"Test","assignee_subject":subject}).status_code == 422
+        response = client.post(base + "/tasks",json={"project_id":project["id"],"title":"Assigned","assignee_subject":editor})
+        assert response.status_code == 201, response.text
+        task = response.json()
+        assert task["assignee_subject"] == editor
+        turl = base + "/tasks/" + task["id"]
+        sign_in(editor)
+        assert client.get(turl).json()["assignee_subject"] == editor
+        assert client.get(purl + "/task-assignees").status_code == 403
+        assert client.patch(turl,json={"assignee_subject":None}).status_code == 403
+        assert client.patch(turl,json={"status":"doing"}).status_code == 200
+        sign_in("owner")
+        assert client.delete(purl + "/members/" + editor).status_code == 204
+        sign_in(editor)
+        assert client.get(turl).status_code == 403
+        sign_in("owner")
+        assert client.patch(turl,json={"assignee_subject":None}).json()["assignee_subject"] is None
+    finally:
+        cleanup(engine)

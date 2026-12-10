@@ -227,6 +227,36 @@ def edit_project(workspace_id: UUID, project_id: UUID, payload: ProjectPatch, db
     return project
 
 
+def eligible_task_assignees(db: Session, workspace_id: UUID, project: Project):
+    """Only workspace members with current write access to this project."""
+    company_editors = select(CompanyMembership.subject).where(
+        CompanyMembership.company_id == project.company_id, CompanyMembership.role == "editor")
+    project_editors = select(ProjectMembership.subject).where(
+        ProjectMembership.project_id == project.id, ProjectMembership.role == "editor")
+    return db.scalars(select(Membership).where(
+        Membership.workspace_id == workspace_id,
+        or_(Membership.role == "owner",
+            (Membership.role == "editor") & or_(
+                Membership.subject.in_(company_editors), Membership.subject.in_(project_editors)))
+    ).order_by(Membership.subject)).all()
+
+
+def validate_assignment(db: Session, workspace_id: UUID, project: Project,
+                        actor: Principal, subject: str | None):
+    authorize(db, workspace_id, actor, owner=True)
+    if subject is not None and not any(m.subject == subject for m in eligible_task_assignees(db, workspace_id, project)):
+        raise HTTPException(status_code=422, detail="Assignee must have project write access")
+
+
+@app.get("/v1/workspaces/{workspace_id}/projects/{project_id}/task-assignees",
+         response_model=list[WorkspaceMemberOut])
+def task_assignees(workspace_id: UUID, project_id: UUID,
+                   db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
+    authorize(db, workspace_id, actor, owner=True)
+    project = project_for(db, workspace_id, project_id, actor)
+    return eligible_task_assignees(db, workspace_id, project)
+
+
 @app.get("/v1/workspaces/{workspace_id}/tasks", response_model=list[TaskOut])
 def tasks(workspace_id: UUID, project_id: UUID, db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
     authorize(db, workspace_id, actor)
@@ -237,7 +267,9 @@ def tasks(workspace_id: UUID, project_id: UUID, db: Session = Depends(get_db), a
 @app.post("/v1/workspaces/{workspace_id}/tasks", response_model=TaskOut, status_code=201)
 def create_task(workspace_id: UUID, payload: TaskIn, db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
     authorize(db, workspace_id, actor, write=True)
-    project_for(db, workspace_id, payload.project_id, actor, write=True)
+    project = project_for(db, workspace_id, payload.project_id, actor, write=True)
+    if payload.assignee_subject is not None:
+        validate_assignment(db, workspace_id, project, actor, payload.assignee_subject)
     task = Task(**payload.model_dump())
     db.add(task)
     db.flush()
@@ -255,7 +287,11 @@ def get_task(workspace_id: UUID, task_id: UUID, db: Session = Depends(get_db), a
 def edit_task(workspace_id: UUID, task_id: UUID, payload: TaskPatch, db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
     authorize(db, workspace_id, actor, write=True)
     task = task_for(db, workspace_id, task_id, actor, write=True)
-    for key, value in payload.model_dump(exclude_unset=True).items():
+    changes = payload.model_dump(exclude_unset=True)
+    if "assignee_subject" in changes and changes["assignee_subject"] != task.assignee_subject:
+        project = project_for(db, workspace_id, task.project_id, actor, write=True)
+        validate_assignment(db, workspace_id, project, actor, changes["assignee_subject"])
+    for key, value in changes.items():
         if key in ("title", "status") and value is None:
             raise HTTPException(status_code=422, detail=f"{key} cannot be null")
         setattr(task, key, value)

@@ -493,4 +493,46 @@ CREATE POLICY evo_api_import_owner ON public.evo_legacy_import_ids FOR ALL TO au
   USING (autonomous_os_internal.can_manage_workspace(workspace_id))
   WITH CHECK (autonomous_os_internal.can_manage_workspace(workspace_id));
 
+-- Task responsibility is metadata, not an access grant. Only the workspace
+-- owner may change it, and new assignees must already have write access.
+ALTER TABLE public.evo_tasks ADD COLUMN IF NOT EXISTS assignee_subject varchar(255);
+CREATE INDEX IF NOT EXISTS ix_evo_tasks_assignee_subject ON public.evo_tasks(assignee_subject);
+
+CREATE OR REPLACE FUNCTION autonomous_os_internal.validate_task_assignment()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $assignment$
+DECLARE wid uuid;
+BEGIN
+  IF TG_OP='INSERT' THEN
+    IF NEW.assignee_subject IS NULL THEN RETURN NEW; END IF;
+  ELSE
+    IF NEW.assignee_subject IS NOT DISTINCT FROM OLD.assignee_subject
+      AND NEW.project_id=OLD.project_id THEN RETURN NEW; END IF;
+    IF NEW.assignee_subject IS NULL AND OLD.assignee_subject IS NULL THEN RETURN NEW; END IF;
+  END IF;
+  SELECT c.workspace_id INTO wid FROM public.evo_projects p
+    JOIN public.evo_companies c ON c.id=p.company_id WHERE p.id=NEW.project_id;
+  IF NOT coalesce(autonomous_os_internal.can_manage_workspace(wid),false) THEN
+    RAISE EXCEPTION 'Only workspace owner may change task assignment' USING ERRCODE='42501';
+  END IF;
+  IF NEW.assignee_subject IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM public.evo_projects p
+    JOIN public.evo_memberships m ON m.workspace_id=wid AND m.subject=NEW.assignee_subject
+    WHERE p.id=NEW.project_id AND (
+      m.role='owner' OR (m.role='editor' AND (
+        EXISTS (SELECT 1 FROM public.evo_company_memberships cm
+                WHERE cm.company_id=p.company_id AND cm.subject=m.subject AND cm.role='editor')
+        OR EXISTS (SELECT 1 FROM public.evo_project_memberships pm
+                   WHERE pm.project_id=p.id AND pm.subject=m.subject AND pm.role='editor')
+      ))
+    )
+  ) THEN
+    RAISE EXCEPTION 'Assignee must have project write access' USING ERRCODE='23514';
+  END IF;
+  RETURN NEW;
+END $assignment$;
+REVOKE ALL ON FUNCTION autonomous_os_internal.validate_task_assignment() FROM PUBLIC;
+DROP TRIGGER IF EXISTS evo_validate_task_assignment ON public.evo_tasks;
+CREATE TRIGGER evo_validate_task_assignment BEFORE INSERT OR UPDATE OF assignee_subject, project_id
+  ON public.evo_tasks FOR EACH ROW EXECUTE FUNCTION autonomous_os_internal.validate_task_assignment();
+
 COMMIT;
