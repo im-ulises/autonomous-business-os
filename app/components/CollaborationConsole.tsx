@@ -5,6 +5,7 @@ import { createClient, type Session } from "@supabase/supabase-js";
 import { createBoundTokenProvider, sameScope, type RequestScope } from "@/lib/session-guard";
 import { LiveProjectBoard } from "./LiveProjectBoard";
 import { LiveBusinessLibrary } from "./LiveBusinessLibrary";
+import { LiveDepartments } from "./LiveDepartments";
 import {
   AutonomousApiClient, type ApiClient, type ApiClientPatch, type ApiCompany, type ApiProject, type ApiProjectMember,
   type ApiProjectDetails, type ApiProjectNotesPatch, type ApiProjectPatch, type ApiTaskPatch,
@@ -356,7 +357,7 @@ export function CollaborationConsole() {
                 selectedId={selectedProjectId} disabled={busy || loading} onSelect={selectProject} canMove={mayRequestWrite}
                 onMove={(id,stage)=>void perform(async()=>{await liveApi.updateProject(workspaceId,id,{stage}); await refreshProjects();})}/>
               <div className="collab-panel">
-                <p>Espacio conectado a la API. Los módulos de software, cotizaciones, departamentos y agentes de la consola anterior todavía no están disponibles aquí.</p>
+                <p>Espacio conectado a la API. Los módulos de software, cotizaciones y agentes de la consola anterior todavía no están disponibles aquí.</p>
               </div>
               <div className="collab-panel">
                 <div className="collab-section-title">Mis tareas pendientes <span>{myTasks.length}</span></div>
@@ -428,6 +429,7 @@ export function CollaborationConsole() {
                   </form>)}
                 </>}
               </div>}
+              {isOwner && <LiveDepartments key={"departments:"+subject+":"+identityEpoch+":"+workspaceId} api={liveApi} workspaceId={workspaceId} companies={companies}/>}
               {isOwner && <LiveBusinessLibrary key={subject+":"+identityEpoch+":"+workspaceId} api={liveApi} workspaceId={workspaceId}
                 companies={companies} clients={clients} projects={projects}/>}
               {isOwner && <div className="collab-panel">

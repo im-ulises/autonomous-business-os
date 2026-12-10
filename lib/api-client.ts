@@ -19,6 +19,13 @@ export type ApiClient = {
 };
 export type ApiClientPatch = Partial<Omit<ApiClient, "id" | "company_id" | "created_at">>;
 export type ApiClientCreate = Pick<ApiClient,"company_id" | "name"> & ApiClientPatch;
+export type ApiDepartment = {id:string;company_id:string;name:string;context:Record<string,unknown>;revision:number;updated_at:string};
+export type ApiLesson = {
+  id:string;department_id:string;category:"worked"|"failed"|"insight"|"decision";
+  title:string;situation:string;outcome:string;learning:string;evidence_url:string;
+  observed_at:string|null;status:"draft"|"approved"|"rejected";reviewed_by:string;reviewed_at:string|null;
+};
+export type ApiLessonCreate = Pick<ApiLesson,"category"|"title"|"situation"|"outcome"|"learning"|"evidence_url">;
 export type ApiDocument = {
   id: string; company_id: string; project_id: string | null;
   title: string; markdown: string; revision: number; created_at: string; updated_at: string;
@@ -242,6 +249,24 @@ export class AutonomousApiClient {
   updateTaskDetails(workspaceId: string, taskId: string, patch: ApiTaskPatch) {
     return this.request<ApiTask>("v1/workspaces/" + encodeURIComponent(workspaceId) +
       "/tasks/" + encodeURIComponent(taskId), "PATCH", patch);
+  }
+  listDepartments(workspaceId:string,companyId:string) {
+    return this.request<ApiDepartment[]>("v1/workspaces/"+encodeURIComponent(workspaceId)+"/departments?company_id="+encodeURIComponent(companyId));
+  }
+  createDepartment(workspaceId:string,payload:{company_id:string;name:string;data:Record<string,unknown>}) {
+    return this.request<ApiDepartment>("v1/workspaces/"+encodeURIComponent(workspaceId)+"/departments","POST",payload);
+  }
+  updateDepartment(workspaceId:string,id:string,payload:{revision:number;name:string;data:Record<string,unknown>}) {
+    return this.request<ApiDepartment>("v1/workspaces/"+encodeURIComponent(workspaceId)+"/departments/"+encodeURIComponent(id),"PATCH",payload);
+  }
+  listLessons(workspaceId:string,id:string) {
+    return this.request<ApiLesson[]>("v1/workspaces/"+encodeURIComponent(workspaceId)+"/departments/"+encodeURIComponent(id)+"/lessons");
+  }
+  createLesson(workspaceId:string,id:string,payload:ApiLessonCreate) {
+    return this.request<ApiLesson>("v1/workspaces/"+encodeURIComponent(workspaceId)+"/departments/"+encodeURIComponent(id)+"/lessons","POST",payload);
+  }
+  reviewLesson(workspaceId:string,id:string,payload:{status:"approved"|"rejected";evidence_url:string}) {
+    return this.request<ApiLesson>("v1/workspaces/"+encodeURIComponent(workspaceId)+"/department-lessons/"+encodeURIComponent(id)+"/review","POST",payload);
   }
   listDocuments(workspaceId: string, companyId: string) {
     return this.request<ApiDocument[]>("v1/workspaces/" + encodeURIComponent(workspaceId) +

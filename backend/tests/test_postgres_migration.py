@@ -403,3 +403,38 @@ def test_archive_timestamp_change_is_owner_only_and_does_not_destroy_rows():
             context(owner)
             assert db.execute("UPDATE evo_projects SET archived_at=NULL WHERE id=%s RETURNING archived_at", (pid,)).fetchone() == (None,)
             assert db.execute("UPDATE evo_tasks SET archived_at=NULL WHERE id=%s RETURNING archived_at", (tid,)).fetchone() == (None,)
+
+
+@pytest.mark.skipif(not os.getenv("MIGRATION_TEST_DATABASE_URL"), reason="Requires disposable PostgreSQL")
+def test_lesson_review_provenance_and_immutability():
+    url = os.environ["MIGRATION_TEST_DATABASE_URL"]
+    wid,cid,did,lid=(uuid4() for _ in range(4))
+    owner,editor=(str(uuid4()) for _ in range(2))
+    with psycopg.connect(url,autocommit=True) as db:
+        db.execute("INSERT INTO evo_workspaces(id,name) VALUES (%s,'Lesson ACL')",(wid,))
+        db.execute("INSERT INTO evo_memberships(workspace_id,subject,role) VALUES (%s,%s,'owner'),(%s,%s,'editor')",(wid,owner,wid,editor))
+        db.execute("INSERT INTO evo_companies(id,workspace_id,name) VALUES (%s,%s,'Company')",(cid,wid))
+        db.execute("INSERT INTO evo_company_memberships(company_id,subject,role) VALUES (%s,%s,'editor')",(cid,editor))
+        db.execute("INSERT INTO evo_departments(id,company_id,name) VALUES (%s,%s,'Marketing')",(did,cid))
+        def context(subject):
+            db.execute("SET LOCAL ROLE autonomous_os_api")
+            db.execute("SELECT set_config('app.subject',%s,true)",(subject,))
+            db.execute("SELECT set_config('app.authorized_workspace',%s,true)",(str(wid),))
+        with db.transaction():
+            context(editor)
+            db.execute("INSERT INTO evo_department_lessons(id,department_id,category,title) VALUES (%s,%s,'insight','Lesson')",(lid,did))
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                with db.transaction():
+                    db.execute("UPDATE evo_department_lessons SET status='approved',reviewed_by=%s,reviewed_at=now(),evidence_url='https://example.com' WHERE id=%s",(editor,lid))
+        with db.transaction():
+            context(owner)
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                with db.transaction():
+                    db.execute("UPDATE evo_department_lessons SET status='approved',reviewed_by=%s,reviewed_at=now(),evidence_url='https://example.com' WHERE id=%s",(editor,lid))
+            db.execute("UPDATE evo_department_lessons SET status='approved',reviewed_by=%s,reviewed_at=now(),evidence_url='https://example.com' WHERE id=%s",(owner,lid))
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                with db.transaction():
+                    db.execute("UPDATE evo_department_lessons SET title='Changed' WHERE id=%s",(lid,))
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                with db.transaction():
+                    db.execute("DELETE FROM evo_department_lessons WHERE id=%s",(lid,))

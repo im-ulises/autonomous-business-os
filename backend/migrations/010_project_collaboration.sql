@@ -579,4 +579,49 @@ DROP TRIGGER IF EXISTS evo_validate_task_archive ON public.evo_tasks;
 CREATE TRIGGER evo_validate_task_archive BEFORE INSERT OR UPDATE OF archived_at ON public.evo_tasks
   FOR EACH ROW EXECUTE FUNCTION autonomous_os_internal.validate_archive_change();
 
+-- Reviewed lessons are immutable; reviewers cannot be impersonated.
+CREATE OR REPLACE FUNCTION autonomous_os_internal.validate_lesson_review()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $lesson$
+DECLARE wid uuid;
+BEGIN
+  IF TG_OP='INSERT' THEN
+    IF NEW.status <> 'draft' OR NEW.reviewed_by <> '' OR NEW.reviewed_at IS NOT NULL THEN
+      RAISE EXCEPTION 'Lessons must start as drafts' USING ERRCODE='42501';
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF OLD.status <> 'draft' THEN
+    RAISE EXCEPTION 'Reviewed lessons are immutable' USING ERRCODE='42501';
+  END IF;
+  IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+  IF NEW.department_id IS DISTINCT FROM OLD.department_id THEN
+    RAISE EXCEPTION 'Lesson department is immutable' USING ERRCODE='42501';
+  END IF;
+  IF NEW.status='draft' THEN
+    IF NEW.reviewed_by <> '' OR NEW.reviewed_at IS NOT NULL THEN
+      RAISE EXCEPTION 'Draft cannot carry review attestation' USING ERRCODE='42501';
+    END IF;
+    RETURN NEW;
+  END IF;
+  SELECT c.workspace_id INTO wid FROM public.evo_departments d
+    JOIN public.evo_companies c ON c.id=d.company_id WHERE d.id=NEW.department_id;
+  IF NOT coalesce(autonomous_os_internal.can_manage_workspace(wid),false)
+    OR NEW.reviewed_by IS DISTINCT FROM current_setting('app.subject',true)
+    OR NEW.reviewed_at IS NULL THEN
+    RAISE EXCEPTION 'Only authenticated owner can review lessons' USING ERRCODE='42501';
+  END IF;
+  IF NEW.status='approved' AND NEW.evidence_url !~ '^https://[^[:space:]]+' THEN
+    RAISE EXCEPTION 'Approval requires HTTPS evidence' USING ERRCODE='23514';
+  END IF;
+  IF (NEW.title,NEW.category,NEW.situation,NEW.outcome,NEW.learning,NEW.observed_at)
+    IS DISTINCT FROM (OLD.title,OLD.category,OLD.situation,OLD.outcome,OLD.learning,OLD.observed_at) THEN
+    RAISE EXCEPTION 'Review cannot rewrite lesson content' USING ERRCODE='42501';
+  END IF;
+  RETURN NEW;
+END $lesson$;
+REVOKE ALL ON FUNCTION autonomous_os_internal.validate_lesson_review() FROM PUBLIC;
+DROP TRIGGER IF EXISTS evo_validate_lesson_review ON public.evo_department_lessons;
+CREATE TRIGGER evo_validate_lesson_review BEFORE INSERT OR UPDATE OR DELETE ON public.evo_department_lessons
+  FOR EACH ROW EXECUTE FUNCTION autonomous_os_internal.validate_lesson_review();
+
 COMMIT;
