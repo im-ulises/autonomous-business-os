@@ -443,6 +443,7 @@ def test_lesson_review_provenance_and_immutability():
 @pytest.mark.skipif(not os.getenv("MIGRATION_TEST_DATABASE_URL"), reason="Requires disposable PostgreSQL")
 def test_approved_quote_and_lines_are_immutable_and_require_owner_snapshot():
     from psycopg.types.json import Jsonb
+    from decimal import Decimal
     wid,cid,qid,lid=(uuid4() for _ in range(4))
     owner,editor=(str(uuid4()) for _ in range(2))
     with psycopg.connect(os.environ["MIGRATION_TEST_DATABASE_URL"],autocommit=True) as db:
@@ -450,7 +451,7 @@ def test_approved_quote_and_lines_are_immutable_and_require_owner_snapshot():
         db.execute("INSERT INTO evo_memberships(workspace_id,subject,role) VALUES (%s,%s,'owner'),(%s,%s,'editor')",(wid,owner,wid,editor))
         db.execute("INSERT INTO evo_companies(id,workspace_id,name) VALUES (%s,%s,'Company')",(cid,wid))
         db.execute("INSERT INTO evo_company_memberships(company_id,subject,role) VALUES (%s,%s,'editor')",(cid,editor))
-        db.execute("INSERT INTO evo_proposals(id,company_id,title) VALUES (%s,%s,'Quote')",(qid,cid))
+        db.execute("INSERT INTO evo_proposals(id,company_id,title,tax_percent) VALUES (%s,%s,'Quote',16)",(qid,cid))
         db.execute("INSERT INTO evo_proposal_line_items(id,proposal_id,description,quantity,unit_price) VALUES (%s,%s,'Design',2,100)",(lid,qid))
         def context(subject):
             db.execute("SET LOCAL ROLE autonomous_os_api")
@@ -470,11 +471,19 @@ def test_approved_quote_and_lines_are_immutable_and_require_owner_snapshot():
         with db.transaction():
             context(owner)
             approve()
-            snapshot=Jsonb({"quote_id":str(qid),"revision":1,"evidence_url":"https://example.com/review","summary":"Reviewed","quote":{"title":"Quote"},"items":[{"description":"Design","quantity":"2","unit_price":"100"}]})
+            snapshot=Jsonb({"quote_id":str(qid),"revision":1,"evidence_url":"https://example.com/review","summary":"Reviewed","quote":{"title":"Forged","total":"1"},"items":[{"description":"Forged","quantity":"1","unit_price":"1"}],"untrusted":"discard"})
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 with db.transaction():
                     db.execute("INSERT INTO evo_proposal_approval_snapshots(id,proposal_id,revision,approved_by,snapshot) VALUES (%s,%s,1,%s,%s)",(uuid4(),qid,editor,snapshot))
-            db.execute("INSERT INTO evo_proposal_approval_snapshots(id,proposal_id,revision,approved_by,snapshot) VALUES (%s,%s,1,%s,%s)",(uuid4(),qid,owner,snapshot))
+            recorded=db.execute("INSERT INTO evo_proposal_approval_snapshots(id,proposal_id,revision,approved_by,snapshot) VALUES (%s,%s,1,%s,%s) RETURNING snapshot",(uuid4(),qid,owner,snapshot)).fetchone()[0]
+            assert recorded["quote"]["title"]=="Quote"
+            assert recorded["quote"]["status"]=="approved" and recorded["quote"]["revision"]==2
+            assert recorded["revision"]==1 and "untrusted" not in recorded
+            assert Decimal(recorded["quote"]["subtotal"])==Decimal("200")
+            assert Decimal(recorded["quote"]["tax_amount"])==Decimal("32")
+            assert Decimal(recorded["quote"]["total"])==Decimal("232")
+            assert len(recorded["items"])==1 and recorded["items"][0]["id"]==str(lid)
+            assert Decimal(recorded["items"][0]["unit_price"])==Decimal("100")
         for subject in (owner,editor):
             with db.transaction():
                 context(subject)

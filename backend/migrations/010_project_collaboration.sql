@@ -675,7 +675,7 @@ END $line$;
 
 CREATE OR REPLACE FUNCTION autonomous_os_internal.guard_quote_snapshot()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $snapshot$
-DECLARE q public.evo_proposals%ROWTYPE; wid uuid;
+DECLARE q public.evo_proposals%ROWTYPE; wid uuid; lines jsonb; subtotal numeric; tax numeric;
 BEGIN
   SELECT * INTO q FROM public.evo_proposals WHERE id=NEW.proposal_id FOR UPDATE;
   SELECT workspace_id INTO wid FROM public.evo_companies WHERE id=q.company_id;
@@ -685,11 +685,30 @@ BEGIN
     OR NEW.snapshot->>'quote_id' IS DISTINCT FROM q.id::text
     OR NEW.snapshot->>'revision' IS DISTINCT FROM NEW.revision::text
     OR NOT coalesce(NEW.snapshot->>'evidence_url' ~ '^https://[^[:space:]]+$',false)
-    OR NOT coalesce(length(btrim(NEW.snapshot->>'summary'))>0,false)
-    OR jsonb_typeof(NEW.snapshot->'quote') IS DISTINCT FROM 'object'
-    OR jsonb_typeof(NEW.snapshot->'items') IS DISTINCT FROM 'array' THEN
+    OR NOT coalesce(length(btrim(NEW.snapshot->>'summary')) BETWEEN 1 AND 20000,false)
+    OR NOT coalesce(length(NEW.snapshot->>'evidence_url') BETWEEN 8 AND 2048,false) THEN
     RAISE EXCEPTION 'Invalid approval snapshot provenance' USING ERRCODE='42501';
   END IF;
+  -- Capture the authoritative persisted data, not the request's financial fields.
+  -- The parent row is locked; line writers take the same lock.
+  SELECT coalesce(jsonb_agg(to_jsonb(i) || jsonb_build_object(
+      'quantity',i.quantity::text,'unit_price',i.unit_price::text)
+      ORDER BY i.item_order,i.id),'[]'::jsonb),
+    coalesce(sum(i.quantity*i.unit_price),0)
+    INTO lines,subtotal FROM public.evo_proposal_line_items i WHERE i.proposal_id=q.id;
+  IF jsonb_array_length(lines)=0 THEN
+    RAISE EXCEPTION 'Approval requires line items' USING ERRCODE='23514';
+  END IF;
+  tax:=subtotal*q.tax_percent/100;
+  NEW.approved_at:=statement_timestamp();
+  NEW.snapshot:=jsonb_build_object(
+    'quote_id',q.id,'revision',NEW.revision,
+    'evidence_url',NEW.snapshot->>'evidence_url','summary',NEW.snapshot->>'summary',
+    'quote',to_jsonb(q)||jsonb_build_object(
+      'tax_percent',q.tax_percent::text,'deposit_percent',q.deposit_percent::text,
+      'subtotal',subtotal::text,'tax_amount',tax::text,'total',(subtotal+tax)::text),
+    'items',lines
+  );
   RETURN NEW;
 END $snapshot$;
 

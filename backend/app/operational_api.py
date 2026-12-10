@@ -578,6 +578,11 @@ def approve_quote(workspace_id: UUID, quote_id: UUID, data: ApproveQuoteIn,
     if result.rowcount != 1:
         db.rollback()
         raise HTTPException(status_code=409, detail="Quote version/status changed")
+    # Reload the committed revision within this transaction. PostgreSQL
+    # canonicalizes the snapshot again from locked rows at the DB boundary;
+    # the SQLite contract adapter uses this equivalent server-built payload.
+    db.refresh(quote)
+    payload = quote_data(db, quote)
     def json_safe(value):
         if isinstance(value, (UUID, Decimal)):
             return str(value)
