@@ -37,3 +37,24 @@ boundary; the future MCP transport must establish scopes and identity.
 The current implementation is a testable contract only. The read scope
 check cannot replace cryptographic token verification. No deployment,
 registration, OAuth grant, writes, credentials or live data are introduced.
+
+## Isolated SDK transport prototype
+
+The optional development dependency MCP Python SDK 2.3.0 provides the
+Streamable HTTP transport and protected-resource discovery. The factory in
+app/mcp_transport.py requires a trusted token verifier and an asynchronous
+per-user REST delegation callback. It registers the ten read tools and
+checks the resource, subject and scope again inside each handler. It uses
+an exact Host/Origin policy, no direct database access, no token forwarding
+implementation, and no public mount in worker.py or app.main.
+
+The verifier and delegation callback are required injection points, NOT
+implemented OAuth or an authorization server. Test tokens and callbacks
+are synthetic and never intended for real deployment. No write tools are
+registered. Response limits are defensive bounds, not API pagination.
+
+References: https://py.sdk.modelcontextprotocol.io/run/authorization/ and
+https://py.sdk.modelcontextprotocol.io/run/asgi/. The 2026-07-28 revision
+and legacy negotiation are delegated to the SDK; actual ChatGPT client
+compatibility must still be verified. Do not include the SDK in the
+Cloudflare API runtime until its separate deployment compatibility passes.
