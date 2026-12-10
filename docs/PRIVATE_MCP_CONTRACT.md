@@ -99,3 +99,16 @@ unchanged. Short-lived read assertions can be replayed for the exact same
 request within their lifetime; real grant revocation, rate limits and audit
 of gateway activity remain required. No authorization-server or token exchange
 claim is made. The native gateway is not mounted or deployed.
+
+## End-to-end local regression
+
+The delegated database dependency sets the PostgreSQL transaction READ ONLY
+before assuming the restricted role. Native REST responses now carry no-store
+like the Worker runtime. An SDK client regression exercises two generated
+identities over in-process HTTP, resource JWT verification, per-request
+assertion signing, actual API authorization and PostgreSQL FORCE RLS using a
+single pooled connection. It verifies owner/private project access, editor
+shared access, no company access, denial after grant revocation in the same
+MCP session, and rejected write replay. Only disposable CI database and
+synthetic keys are used. Real OAuth issuance, gateway hosting, auth grant
+revocation and actual ChatGPT connectivity are not validated by this test.
