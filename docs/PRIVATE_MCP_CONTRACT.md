@@ -129,3 +129,7 @@ credential must be kept private. No service currently issues or revokes
 real grants. Short in-flight API assertions remain valid until expiration;
 real issuer, rate limits, audit and staging client validation are required.
 Reference: https://www.rfc-editor.org/info/rfc7662/.
+
+## Managed OAuth candidate
+
+See docs/MCP_MANAGED_OAUTH.md. A separate Access assertion verification prototype preserves the existing native OAuth contract without assuming Cloudflare opaque tokens are JWTs or support RFC 7662. The verified user mapping is not provisioned and the origin adapter is not mounted.
