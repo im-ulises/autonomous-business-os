@@ -497,3 +497,43 @@ def test_approved_quote_and_lines_are_immutable_and_require_owner_snapshot():
                         with db.transaction():
                             db.execute(statement,params)
                 assert db.execute("SELECT unit_price FROM evo_proposal_line_items WHERE id=%s",(lid,)).fetchone()[0]==100
+
+
+@pytest.mark.skipif(not os.getenv("MIGRATION_TEST_DATABASE_URL"), reason="Requires disposable PostgreSQL")
+def test_project_share_cannot_reparent_project_task_or_change_client_link():
+    wid,cid,other,pid,pid2,tid,clid=(uuid4() for _ in range(7))
+    owner,editor=(str(uuid4()) for _ in range(2))
+    with psycopg.connect(os.environ["MIGRATION_TEST_DATABASE_URL"],autocommit=True) as db:
+        db.execute("INSERT INTO evo_workspaces(id,name) VALUES (%s,'Relationships')",(wid,))
+        db.execute("INSERT INTO evo_memberships(workspace_id,subject,role) VALUES (%s,%s,'owner'),(%s,%s,'editor')",(wid,owner,wid,editor))
+        db.execute("INSERT INTO evo_companies(id,workspace_id,name) VALUES (%s,%s,'A'),(%s,%s,'B')",(cid,wid,other,wid))
+        db.execute("INSERT INTO evo_clients(id,company_id,name) VALUES (%s,%s,'Customer')",(clid,cid))
+        db.execute("INSERT INTO evo_projects(id,company_id,name) VALUES (%s,%s,'P1'),(%s,%s,'P2')",(pid,cid,pid2,cid))
+        db.execute("INSERT INTO evo_tasks(id,project_id,title) VALUES (%s,%s,'Task')",(tid,pid))
+        db.execute("INSERT INTO evo_project_memberships(project_id,subject,role,granted_by) VALUES (%s,%s,'editor',%s),(%s,%s,'editor',%s)",(pid,editor,owner,pid2,editor,owner))
+        def context(subject):
+            db.execute("SET LOCAL ROLE autonomous_os_api")
+            db.execute("SELECT set_config('app.subject',%s,true)",(subject,))
+            db.execute("SELECT set_config('app.authorized_workspace',%s,true)",(str(wid),))
+        with db.transaction():
+            context(editor)
+            assert db.execute("UPDATE evo_projects SET name='Edited' WHERE id=%s RETURNING name",(pid,)).fetchone()==("Edited",)
+            for stmt,params in [
+                ("UPDATE evo_projects SET company_id=%s WHERE id=%s",(other,pid)),
+                ("UPDATE evo_projects SET client_id=%s WHERE id=%s",(clid,pid)),
+                ("UPDATE evo_tasks SET project_id=%s WHERE id=%s",(pid2,tid)),
+            ]:
+                with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                    with db.transaction():
+                        db.execute(stmt,params)
+        with db.transaction():
+            context(owner)
+            assert db.execute("UPDATE evo_projects SET client_id=%s WHERE id=%s RETURNING client_id",(clid,pid)).fetchone()==(clid,)
+        with db.transaction():
+            context(editor)
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                with db.transaction():
+                    db.execute("UPDATE evo_projects SET client_id=NULL WHERE id=%s",(pid,))
+        with db.transaction():
+            context(owner)
+            assert db.execute("UPDATE evo_projects SET client_id=NULL WHERE id=%s RETURNING client_id",(pid,)).fetchone()==(None,)

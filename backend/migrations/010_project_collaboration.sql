@@ -738,4 +738,38 @@ CREATE CONSTRAINT TRIGGER evo_require_quote_snapshot AFTER UPDATE ON public.evo_
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.status='approved')
   EXECUTE FUNCTION autonomous_os_internal.require_quote_snapshot();
 
+-- Prevent project-level grants from being used to move records into
+-- companies/projects that the member was never authorized to administer.
+CREATE OR REPLACE FUNCTION autonomous_os_internal.guard_project_relationship()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $project_link$
+BEGIN
+  IF NEW.id IS DISTINCT FROM OLD.id OR NEW.company_id IS DISTINCT FROM OLD.company_id THEN
+    RAISE EXCEPTION 'Project identity and company are immutable' USING ERRCODE='42501';
+  END IF;
+  IF NEW.client_id IS DISTINCT FROM OLD.client_id THEN
+    -- FK cleanup may clear a reference during a trusted cascading delete.
+    IF NOT coalesce(autonomous_os_internal.can_company(OLD.company_id,true),false)
+       AND NOT (NEW.client_id IS NULL AND pg_trigger_depth()>1) THEN
+      RAISE EXCEPTION 'Client link requires company write access' USING ERRCODE='42501';
+    END IF;
+  END IF;
+  RETURN NEW;
+END $project_link$;
+CREATE OR REPLACE FUNCTION autonomous_os_internal.guard_task_relationship()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $task_link$
+BEGIN
+  IF NEW.id IS DISTINCT FROM OLD.id OR NEW.project_id IS DISTINCT FROM OLD.project_id THEN
+    RAISE EXCEPTION 'Task identity and project are immutable' USING ERRCODE='42501';
+  END IF;
+  RETURN NEW;
+END $task_link$;
+REVOKE ALL ON FUNCTION autonomous_os_internal.guard_project_relationship(),
+  autonomous_os_internal.guard_task_relationship() FROM PUBLIC;
+DROP TRIGGER IF EXISTS evo_guard_project_relationship ON public.evo_projects;
+CREATE TRIGGER evo_guard_project_relationship BEFORE UPDATE ON public.evo_projects
+  FOR EACH ROW EXECUTE FUNCTION autonomous_os_internal.guard_project_relationship();
+DROP TRIGGER IF EXISTS evo_guard_task_relationship ON public.evo_tasks;
+CREATE TRIGGER evo_guard_task_relationship BEFORE UPDATE ON public.evo_tasks
+  FOR EACH ROW EXECUTE FUNCTION autonomous_os_internal.guard_task_relationship();
+
 COMMIT;
