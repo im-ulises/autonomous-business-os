@@ -1,7 +1,6 @@
 # Managed OAuth candidate — separate from native issuer prototype
 
-Status: proposed staging path; implementation of origin assertion verifier
-only. No infrastructure change or authorization to deploy.
+Status: proposed staging path; origin assertion verifier and unmounted SDK transport prototype. No infrastructure change or authorization to deploy.
 
 Reference: Forma University (historical repository forge-university),
 docs/PRIVATE_MCP_PLAYBOOK.md, verified client connection 2026-12-09.
@@ -51,3 +50,20 @@ remain separate; do not enable both authentication paths on the same route.
 https://github.com/im-ulises/forge-university/blob/main/docs/PRIVATE_MCP_PLAYBOOK.md
 https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/
 https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/
+
+## SDK origin transport
+
+app/mcp_access_transport.py composes the verified Access header and a separate
+AccessDelegatedReader. SDK v2 handles protocol framing; legacy transport is
+stateless and JSON-only. A request boundary denies other hosts, paths,
+origins, methods and duplicate/missing assertions, strips opaque bearer,
+cookies and legacy session IDs, and applies no-store. Tools receive the
+actual SDK request Context and the reader verifies the signed assertion
+again before signing the internal GET; no tool-supplied identity is trusted.
+The internal read signer is reused without creating OAuth client grants.
+Synthetic SDK HTTP tests cover two subjects and rejected origin requests;
+this is not proof of Access edge policy or private network routing. Do not
+expose the origin on workers.dev or another bypass path. This mode currently
+supports reads only and has no independent live revocation store. Verify
+SDK compatibility, exact Access forwarding behavior and actual client
+revocation before staging activation. No deployment configuration is added.
