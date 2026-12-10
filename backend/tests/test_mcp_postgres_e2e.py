@@ -14,6 +14,8 @@ import httpx
 import jwt
 import psycopg
 import pytest
+
+pytestmark = pytest.mark.usefixtures("migrated_postgres")
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import Encoding,PrivateFormat,PublicFormat,NoEncryption
 from sqlalchemy import create_engine,text

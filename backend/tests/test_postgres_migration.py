@@ -6,6 +6,8 @@ from uuid import uuid4
 import psycopg
 import pytest
 
+pytestmark = pytest.mark.usefixtures("migrated_postgres")
+
 
 @pytest.mark.skipif(not os.getenv("MIGRATION_TEST_DATABASE_URL"), reason="Requires disposable PostgreSQL")
 def test_postgres_initial_migration_and_rls():
