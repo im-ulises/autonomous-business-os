@@ -67,3 +67,7 @@ expose the origin on workers.dev or another bypass path. This mode currently
 supports reads only and has no independent live revocation store. Verify
 SDK compatibility, exact Access forwarding behavior and actual client
 revocation before staging activation. No deployment configuration is added.
+
+## Runtime activation
+
+See docs/MCP_STAGING_ACTIVATION.md for verified account inventory and an explicit staging-only native factory. Deployment remains blocked by review, infrastructure, real enrollment and live acceptance. This factory checks configuration; it cannot prove private routing or revocation.

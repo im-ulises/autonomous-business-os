@@ -16,6 +16,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+mcp-gateway = [
+  "httpx==0.28.1",
+  "mcp==2.3.0",
+  "uvicorn[standard]==0.48.0",
+]
 dev = [
   "pytest==9.0.2",
   "httpx==0.28.1",
