@@ -81,7 +81,7 @@ def test_signed_mcp_calls_preserve_two_user_permissions_and_revocation(monkeypat
         async with mcp_app.router.lifespan_context(mcp_app):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=mcp_app),
                     headers={"Authorization":"Bearer "+oauth(owner)},timeout=15) as owner_http:
-                async with streamable_http_client(RESOURCE,http_client=owner_http) as (read,write,_):
+                async with streamable_http_client(RESOURCE,http_client=owner_http) as (read,write):
                     async with ClientSession(read,write) as session:
                         await session.initialize()
                         tools=await session.list_tools()
@@ -91,7 +91,7 @@ def test_signed_mcp_calls_preserve_two_user_permissions_and_revocation(monkeypat
                         assert not result.isError and "Private fixture" in str(result.content)
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=mcp_app),
                     headers={"Authorization":"Bearer "+oauth(editor)},timeout=15) as editor_http:
-                async with streamable_http_client(RESOURCE,http_client=editor_http) as (read,write,_):
+                async with streamable_http_client(RESOURCE,http_client=editor_http) as (read,write):
                     async with ClientSession(read,write) as session:
                         await session.initialize()
                         args={"workspace_id":str(wid),"project_id":str(shared)}
