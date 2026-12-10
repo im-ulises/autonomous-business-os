@@ -99,6 +99,10 @@ class EvidenceIn(StrictIn):
     summary: str = Field(min_length=1, max_length=20000)
 
 
+class MilestoneProgressIn(StrictIn):
+    done: bool
+
+
 class SoftwareReviewIn(EvidenceIn):
     level: Literal["implemented", "staging", "accepted"]
 
@@ -333,6 +337,30 @@ def create_software(workspace_id: UUID, data: SoftwareIn,
     audit(db, workspace_id, actor, "create", "software_product", product.id)
     db.flush()
     response = software_record(db, product)  # RLS context expires on COMMIT.
+    db.commit()
+    return response
+
+
+@router.patch("/software-milestones/{milestone_id}/progress")
+def set_milestone_progress(workspace_id: UUID, milestone_id: UUID, data: MilestoneProgressIn,
+                           db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
+    authorize(db, workspace_id, actor, write=True)
+    item = db.scalar(
+        select(SoftwareMilestone).join(SoftwarePhase,SoftwareMilestone.phase_id==SoftwarePhase.id)
+        .join(SoftwareProduct,SoftwarePhase.software_id==SoftwareProduct.id)
+        .join(Company,SoftwareProduct.company_id==Company.id)
+        .where(SoftwareMilestone.id==milestone_id,Company.workspace_id==workspace_id)
+        .with_for_update(of=SoftwareMilestone)
+    )
+    if item is None:
+        raise HTTPException(status_code=404,detail="Milestone not found")
+    phase = db.get(SoftwarePhase,item.phase_id)
+    software_company(db,workspace_id,phase.software_id,actor,write=True)
+    if item.done != data.done:
+        item.done = data.done
+        audit(db,workspace_id,actor,"complete" if data.done else "reopen","software_milestone",item.id)
+        db.flush()
+    response = rowdict(item)
     db.commit()
     return response
 

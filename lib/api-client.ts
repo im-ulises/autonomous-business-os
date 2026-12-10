@@ -19,6 +19,12 @@ export type ApiClient = {
 };
 export type ApiClientPatch = Partial<Omit<ApiClient, "id" | "company_id" | "created_at">>;
 export type ApiClientCreate = Pick<ApiClient,"company_id" | "name"> & ApiClientPatch;
+export type ApiSoftwareReview = {id:string;milestone_id:string;level:"implemented"|"staging"|"accepted";summary:string;evidence_url:string;reviewer_subject:string;reviewed_at:string};
+export type ApiSoftwareMilestoneInput = {title:string;deliverable:string;due_date:string|null;done:boolean};
+export type ApiSoftwarePhaseInput = {title:string;description:string;status:"pending"|"active"|"review"|"blocked"|"done";milestones:ApiSoftwareMilestoneInput[]};
+export type ApiSoftwareInput = {company_id:string;client_id:string|null;name:string;description:string;owner:string;stack:string;repo_url:string;spec_url:string;start_date:string|null;target_date:string|null;status:"planning"|"building"|"at_risk"|"paused"|"delivered";next_action:string;notes:string;phases:ApiSoftwarePhaseInput[]};
+export type ApiSoftwareMilestone = ApiSoftwareMilestoneInput & {id:string;reviews:ApiSoftwareReview[]};
+export type ApiSoftware = Omit<ApiSoftwareInput,"phases"> & {id:string;phases:Array<Omit<ApiSoftwarePhaseInput,"milestones"> & {id:string;milestones:ApiSoftwareMilestone[]}>};
 export type ApiQuoteLine = {description:string;details:string;quantity:string;unit:string;unit_price:string};
 export type ApiQuoteInput = {
   company_id:string;client_id:string|null;template_id:string|null;quote_number:string;title:string;
@@ -318,8 +324,17 @@ export class AutonomousApiClient {
   listMissions(workspaceId: string, companyId: string) {
     return this.request<ApiMission[]>("v1/workspaces/" + encodeURIComponent(workspaceId) + "/missions?company_id=" + encodeURIComponent(companyId));
   }
+  createSoftware(workspaceId:string,payload:ApiSoftwareInput) {
+    return this.request<ApiSoftware>("v1/workspaces/"+encodeURIComponent(workspaceId)+"/software-products","POST",payload);
+  }
+  setMilestoneProgress(workspaceId:string,id:string,done:boolean) {
+    return this.request<Omit<ApiSoftwareMilestone,"reviews">>("v1/workspaces/"+encodeURIComponent(workspaceId)+"/software-milestones/"+encodeURIComponent(id)+"/progress","PATCH",{done});
+  }
+  reviewSoftwareMilestone(workspaceId:string,id:string,payload:Pick<ApiSoftwareReview,"level"|"summary"|"evidence_url">) {
+    return this.request<ApiSoftwareReview>("v1/workspaces/"+encodeURIComponent(workspaceId)+"/software-milestones/"+encodeURIComponent(id)+"/reviews","POST",payload);
+  }
   listSoftwareProducts(workspaceId: string, companyId: string) {
-    return this.request<unknown[]>("v1/workspaces/" + encodeURIComponent(workspaceId) + "/software-products?company_id=" + encodeURIComponent(companyId));
+    return this.request<ApiSoftware[]>("v1/workspaces/" + encodeURIComponent(workspaceId) + "/software-products?company_id=" + encodeURIComponent(companyId));
   }
   listQuoteTemplates(workspaceId:string,companyId:string) {
     return this.request<ApiQuoteTemplate[]>("v1/workspaces/"+encodeURIComponent(workspaceId)+"/proposal-templates?company_id="+encodeURIComponent(companyId));

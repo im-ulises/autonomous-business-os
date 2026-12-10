@@ -178,3 +178,26 @@ def test_quote_draft_edit_conflict_and_approved_immutability():
         assert client.put(url,json={**updated,"revision":3}).status_code==409
     finally:
         cleanup(engine)
+
+
+def test_software_progress_is_not_acceptance_and_is_scoped():
+    client,wid,other_wid,engine=make_client()
+    try:
+        cid=create_company(client,wid)
+        response=client.post(f"/v1/workspaces/{wid}/software-products",json={
+            "company_id":cid,"name":"Portfolio","phases":[{"title":"Build","milestones":[{"title":"API"}]}]})
+        assert response.status_code==201,response.text
+        mid=response.json()["phases"][0]["milestones"][0]["id"]
+        url=f"/v1/workspaces/{wid}/software-milestones/{mid}/progress"
+        assert client.patch(url,json={"done":True,"level":"accepted"}).status_code==422
+        assert client.patch(url,json={"done":True}).json()["done"] is True
+        assert client.patch(url,json={"done":True}).status_code==200
+        row=client.get(f"/v1/workspaces/{wid}/software-products?company_id={cid}").json()[0]["phases"][0]["milestones"][0]
+        assert row["done"] is True and row["reviews"]==[]
+        assert client.patch(f"/v1/workspaces/{other_wid}/software-milestones/{mid}/progress",json={"done":False}).status_code in (403,404)
+        switch_actor("viewer")
+        assert client.patch(url,json={"done":False}).status_code in (403,404)
+        switch_actor("owner")
+        assert client.patch(url,json={"done":False}).json()["done"] is False
+    finally:
+        cleanup(engine)

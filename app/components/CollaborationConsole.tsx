@@ -7,6 +7,7 @@ import { LiveProjectBoard } from "./LiveProjectBoard";
 import { LiveBusinessLibrary } from "./LiveBusinessLibrary";
 import { LiveDepartments } from "./LiveDepartments";
 import { LiveQuotes } from "./LiveQuotes";
+import { LiveSoftware } from "./LiveSoftware";
 import {
   AutonomousApiClient, type ApiClient, type ApiClientPatch, type ApiCompany, type ApiProject, type ApiProjectMember,
   type ApiProjectDetails, type ApiProjectNotesPatch, type ApiProjectPatch, type ApiTaskPatch,
@@ -358,7 +359,7 @@ export function CollaborationConsole() {
                 selectedId={selectedProjectId} disabled={busy || loading} onSelect={selectProject} canMove={mayRequestWrite}
                 onMove={(id,stage)=>void perform(async()=>{await liveApi.updateProject(workspaceId,id,{stage}); await refreshProjects();})}/>
               <div className="collab-panel">
-                <p>Espacio conectado a la API. Los módulos de software y agentes de la consola anterior todavía no están disponibles aquí.</p>
+                <p>Espacio conectado a la API. La ejecución de agentes de la consola anterior no está habilitada. Los módulos persistentes se encuentran en validación.</p>
               </div>
               <div className="collab-panel">
                 <div className="collab-section-title">Mis tareas pendientes <span>{myTasks.length}</span></div>
@@ -430,6 +431,7 @@ export function CollaborationConsole() {
                   </form>)}
                 </>}
               </div>}
+              {isOwner && <LiveSoftware key={"software:"+subject+":"+identityEpoch+":"+workspaceId} api={liveApi} workspaceId={workspaceId} companies={companies} clients={clients}/>}
               {isOwner && <LiveQuotes key={"quotes:"+subject+":"+identityEpoch+":"+workspaceId} api={liveApi} workspaceId={workspaceId} companies={companies} clients={clients}/>}
               {isOwner && <LiveDepartments key={"departments:"+subject+":"+identityEpoch+":"+workspaceId} api={liveApi} workspaceId={workspaceId} companies={companies}/>}
               {isOwner && <LiveBusinessLibrary key={subject+":"+identityEpoch+":"+workspaceId} api={liveApi} workspaceId={workspaceId}
