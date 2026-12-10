@@ -1,9 +1,9 @@
 """Versioned API contracts; UI demo shapes are not assumed to be production records."""
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 Stage = Literal["idea", "planning", "active", "waiting", "completed"]
 Priority = Literal["low", "normal", "high", "critical"]
@@ -13,6 +13,21 @@ Executor = Literal["unassigned", "forge", "crobi_marketing", "human"]
 
 class Out(BaseModel):
     model_config = ConfigDict(from_attributes=True)
+
+
+class ArchivableOut(Out):
+    archived_at: datetime | None
+
+    @field_validator("archived_at")
+    @classmethod
+    def archive_timestamp_utc(cls, value: datetime | None) -> datetime | None:
+        # SQLite drops tzinfo when round-tripping DateTime(timezone=True).
+        # Stored timestamps are UTC; PostgreSQL returns an aware datetime.
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
 
 
 class WorkspaceOut(Out):
@@ -89,7 +104,7 @@ class ProjectPatch(BaseModel):
     client_id: UUID | None = None
 
 
-class ProjectOut(Out):
+class ProjectOut(ArchivableOut):
     id: UUID
     company_id: UUID
     client_id: UUID | None
@@ -98,7 +113,6 @@ class ProjectOut(Out):
     stage: Stage
     priority: Priority
     due_date: date | None
-    archived_at: datetime | None
     created_at: datetime
     updated_at: datetime
 
@@ -119,7 +133,7 @@ class TaskPatch(BaseModel):
     assignee_subject: str | None = Field(default=None, min_length=1, max_length=255)
 
 
-class TaskOut(Out):
+class TaskOut(ArchivableOut):
     id: UUID
     project_id: UUID
     title: str
@@ -127,7 +141,6 @@ class TaskOut(Out):
     priority: Priority
     due_date: date | None
     assignee_subject: str | None
-    archived_at: datetime | None
     created_at: datetime
     updated_at: datetime
 
