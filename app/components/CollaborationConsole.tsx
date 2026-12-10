@@ -18,7 +18,6 @@ type Workspace = { id: string; name: string; role: "owner" | "editor" | "viewer"
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
 const SUPABASE_KEY = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || "";
 const API_URL = process.env.NEXT_PUBLIC_AUTONOMOUS_API_URL || "";
-const DEMO_ENABLED = process.env.NEXT_PUBLIC_AUTONOMOUS_DEMO_ENABLED === "true";
 
 export function CollaborationConsole() {
   const supabase = useMemo(
@@ -274,7 +273,6 @@ export function CollaborationConsole() {
       <span className="collab-eyebrow">AUTONOMOUS OS · STAGING</span>
       <h1>El acceso multiusuario todavía no está conectado.</h1>
       <p>Faltan NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY y NEXT_PUBLIC_AUTONOMOUS_API_URL en el entorno de staging.</p>
-      {DEMO_ENABLED && <a href="/demo">Abrir demo local (no sincronizada)</a>}
     </div></main>
   );
 
@@ -294,7 +292,6 @@ export function CollaborationConsole() {
       </form>
       {sent && <p role="status">Revisa tu correo para abrir el enlace de inicio de sesión.</p>}
       {error && <p role="alert" className="collab-error">{error}</p>}
-      {DEMO_ENABLED && <a href="/demo">Abrir demo local (no sincronizada)</a>}
     </div></main>
   );
 

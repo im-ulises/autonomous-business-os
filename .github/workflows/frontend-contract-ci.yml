@@ -5,7 +5,7 @@ on:
       - "lib/api-client.ts"
       - "lib/types.ts"
       - "lib/session-guard.ts"
-      - "tests/session-guard.test.mjs"
+      - "tests/**"
       - "app/**"
       - ".github/workflows/frontend-contract-ci.yml"
   push:
@@ -29,6 +29,6 @@ jobs:
         with:
           node-version: "22"
       - run: npm install --no-audit --no-fund
-      - run: node --experimental-strip-types --test tests/session-guard.test.mjs
+      - run: node --experimental-strip-types --test tests/*.test.mjs
       - run: npm run typecheck
       - run: npm run build

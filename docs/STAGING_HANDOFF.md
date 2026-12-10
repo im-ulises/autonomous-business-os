@@ -1,7 +1,7 @@
 # Staging release handoff
 
 This is the operational checklist for #27 and #30, not a claim of deployment.
-The active stacked PR #31 has no independent approval yet. Keep it draft until
+The consolidated release PR #32 requires independent approval. Keep it draft until
 the owner/reviewer has reviewed the full consolidated diff, not only the final
 stacked delta. Do not merge the historical stack indiscriminately.
 
@@ -50,7 +50,7 @@ stacked delta. Do not merge the historical stack indiscriminately.
 At d9cd9ef: three CI checks passed and 53 backend tests passed, including
 HTTP operations with PostgreSQL FORCE RLS under the restricted API role.
 Identity is synthetic in those tests, not real Supabase Auth or edge runtime.
-No independent reviewer has approved PR #31. The last inventory found
+No independent reviewer has approved the consolidated release candidate. The last inventory found
 9 migrations, 25 FORCE RLS tables, zero auth users/workspaces/projects,
 the dedicated login disabled, and no Autonomous OS Hyperdrive or API Worker.
 Recheck all live state before writing.
@@ -74,6 +74,11 @@ assets remain a separate visual refinement. Parallel #21 Hermes is deferred.
 No historical PR is closed or merged automatically.
 The gate now additionally requires the full main-target build. Set the
 protected AUTONOMOUS_RELEASE_PR variable to the consolidated PR number.
-The legacy demo, static docs/seed exposure, existing UI gaps, OAuth MCP,
-reviewed import and real staging remain explicit review items. CI is not
+The legacy console is retained as source only; /demo, /api/docs and
+/api/crobi/status are disabled unconditionally. The authenticated UI has
+no demo links. The CI import-graph regression checks that public route
+entrypoints cannot reach legacy sample/client-specific modules. Verify the
+actual deployed assets too; this is not a guarantee about older builds or
+public Git history. Existing UI gaps, OAuth MCP, reviewed import and real
+staging remain explicit review items. CI is not
 independent review or authorization for release.

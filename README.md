@@ -1,44 +1,32 @@
 # Autonomous Business OS
 
-An AI-first operating console for multiple businesses. Separate from Crobi Chief, which remains the authority for agent execution, permissions, approvals and audit.
+Persistent business workspace candidate for two verified users, backed by
+Next.js/vinext, FastAPI, Supabase PostgreSQL and Cloudflare Python Workers.
 
-> **Current status: UI starter / demo only.** No agent is executing work, no real approvals are displayed, and project/mission data only persists in your browser.
+**Status: release candidate, not deployed or validated in live staging.**
+See [master roadmap](https://github.com/im-ulises/autonomous-business-os/issues/30)
+and [staging handoff](docs/STAGING_HANDOFF.md).
 
-## Run locally
+## Local development
 
-Requires Node.js 22 or newer.
+Node.js 22+, Python backend and private staging configuration are required.
+Copy .env.example into a local ignored environment file, using only the
+Supabase publishable key and authorized API URL. Never use a service-role
+key in the browser.
 
-~~~bash
+```sh
 npm install
 npm run dev
-~~~
-
-Open http://localhost:3000.
-
-## Architecture
-
-- **Business OS** owns the presentation and business-domain records: companies, departments, projects, missions and docs.
-- **Crobi Chief** owns agents, runs, approvals, permissions, delegation, external effects and audit.
-- A future authenticated gateway will connect both. Do **not** expose Crobi tokens to client-side code.
-- Git Markdown is the canonical documentation source; a later read-only index may be rebuilt from Git.
-
-## Current features
-
-- Responsive dark interface with navigation, company switching and local drafts.
-- Pages for Now, Companies, Departments, Projects, Missions, Docs, Workflows, Results and System.
-- Demo content is clearly labeled and not represented as real agent activity.
-- Docs reader for Markdown samples.
-- Server-side read-only Crobi status proxy (optional; requires env configuration).
-
-## Missing before production
-
-Identity/authentication, database storage, tenant isolation, approved Crobi APIs, agent runtime connections, and verifiable run/approval events.
-
-## Commands
-
-~~~bash
 npm run typecheck
 npm run build
-~~~
+```
 
-See [architecture](docs/ARCHITECTURE.md), [security](docs/SECURITY.md) and [roadmap](docs/ROADMAP.md).
+The authenticated interface covers companies, projects, tasks, clients,
+documents, brand sheets, departments, quotes and software roadmaps with
+varying degrees of editing support. Missing operations remain explicit.
+The older local-only console is retained for reference, not served.
+Crobi/Hermes/Forge/Timebox integrations and autonomous execution remain
+disabled. Real identities, reviewed import, MCP, staging E2E and independent
+release review are pending.
+
+See [backend setup](backend/README.md) and [staging handoff](docs/STAGING_HANDOFF.md).

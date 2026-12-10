@@ -1,13 +1,8 @@
-import { NextRequest, NextResponse } from "next/server";
-import { publicSampleDocs } from "../../../lib/public-sample-docs";
+import { NextResponse } from "next/server";
 
-// Public starter documents only. No private workspace data is exposed.
-export async function GET(req: NextRequest) {
-  const slug = req.nextUrl.searchParams.get("slug") || "overview";
-  if (!Object.prototype.hasOwnProperty.call(publicSampleDocs, slug)) {
-    return NextResponse.json({ error: "Document not found" }, { status: 404 });
-  }
-  return NextResponse.json({ slug, content: publicSampleDocs[slug] }, {
-    headers: { "Cache-Control": "public, max-age=120" },
+// Legacy preview endpoint: intentionally unavailable in the persistent MVP.
+export async function GET() {
+  return NextResponse.json({ error: "Not found" }, {
+    status: 404, headers: { "Cache-Control": "no-store" },
   });
 }
