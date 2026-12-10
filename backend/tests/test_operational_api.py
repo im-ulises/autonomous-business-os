@@ -155,3 +155,26 @@ def test_financial_line_items_owner_approval_creates_immutable_snapshot():
         assert client.get(f"/v1/workspaces/{wid}/quotes?company_id={cid}").json()[0]["status"] == "approved"
     finally:
         cleanup(engine)
+
+
+def test_quote_draft_edit_conflict_and_approved_immutability():
+    client,wid,_,engine=make_client()
+    try:
+        cid=create_company(client,wid)
+        base=f"/v1/workspaces/{wid}/quotes"
+        payload={"company_id":cid,"quote_number":"Q-EDIT","title":"Draft","tax_percent":"16",
+                 "items":[{"description":"Design","quantity":"2","unit_price":"100"}]}
+        q=client.post(base,json=payload).json()
+        url=base+"/"+q["id"]
+        updated={**payload,"revision":1,"items":[{"description":"Design revised","quantity":"3","unit_price":"200"}]}
+        saved=client.put(url,json=updated)
+        assert saved.status_code==200,saved.text
+        assert saved.json()["revision"]==2
+        assert float(saved.json()["total"])==696
+        assert len(saved.json()["items"])==1
+        assert client.put(url,json=updated).status_code==409
+        assert client.post(url+"/approve",json={"revision":1,"evidence_url":"https://example.com/review","summary":"Stale"}).status_code==409
+        assert client.post(url+"/approve",json={"revision":2,"evidence_url":"https://example.com/review","summary":"Reviewed"}).status_code==201
+        assert client.put(url,json={**updated,"revision":3}).status_code==409
+    finally:
+        cleanup(engine)

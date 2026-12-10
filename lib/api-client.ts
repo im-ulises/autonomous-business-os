@@ -19,6 +19,18 @@ export type ApiClient = {
 };
 export type ApiClientPatch = Partial<Omit<ApiClient, "id" | "company_id" | "created_at">>;
 export type ApiClientCreate = Pick<ApiClient,"company_id" | "name"> & ApiClientPatch;
+export type ApiQuoteLine = {description:string;details:string;quantity:string;unit:string;unit_price:string};
+export type ApiQuoteInput = {
+  company_id:string;client_id:string|null;template_id:string|null;quote_number:string;title:string;
+  client_name:string;client_contact:string;issue_date:string|null;valid_until:string|null;currency:"MXN"|"USD";
+  introduction:string;scope:string;deliverables:string;timeline:string;terms:string;exclusions:string;notes:string;
+  tax_percent:string;deposit_percent:string;items:ApiQuoteLine[];
+};
+export type ApiQuote = Omit<ApiQuoteInput,"items"|"tax_percent"|"deposit_percent"> & {
+  id:string;revision:number;status:"draft"|"review"|"approved";items:Array<Omit<ApiQuoteLine,"quantity"|"unit_price"> & {quantity:string|number;unit_price:string|number;id:string}>;
+  tax_percent:string|number;deposit_percent:string|number;subtotal:number|string;tax_amount:number|string;total:number|string;
+};
+export type ApiQuoteTemplate = {id:string;company_id:string;name:string;layout:"editorial"|"classic";default_currency:"MXN"|"USD";default_tax_percent:string|number;default_deposit_percent:string|number};
 export type ApiDepartment = {id:string;company_id:string;name:string;context:Record<string,unknown>;revision:number;updated_at:string};
 export type ApiLesson = {
   id:string;department_id:string;category:"worked"|"failed"|"insight"|"decision";
@@ -309,7 +321,22 @@ export class AutonomousApiClient {
   listSoftwareProducts(workspaceId: string, companyId: string) {
     return this.request<unknown[]>("v1/workspaces/" + encodeURIComponent(workspaceId) + "/software-products?company_id=" + encodeURIComponent(companyId));
   }
+  listQuoteTemplates(workspaceId:string,companyId:string) {
+    return this.request<ApiQuoteTemplate[]>("v1/workspaces/"+encodeURIComponent(workspaceId)+"/proposal-templates?company_id="+encodeURIComponent(companyId));
+  }
+  createQuoteTemplate(workspaceId:string,payload:{company_id:string;name:string;layout:"editorial"|"classic";default_currency:"MXN"|"USD";default_tax_percent:string;default_deposit_percent:string}) {
+    return this.request<ApiQuoteTemplate>("v1/workspaces/"+encodeURIComponent(workspaceId)+"/proposal-templates","POST",payload);
+  }
+  createQuote(workspaceId:string,payload:ApiQuoteInput) {
+    return this.request<ApiQuote>("v1/workspaces/"+encodeURIComponent(workspaceId)+"/quotes","POST",payload);
+  }
+  updateQuote(workspaceId:string,id:string,payload:ApiQuoteInput & {revision:number}) {
+    return this.request<ApiQuote>("v1/workspaces/"+encodeURIComponent(workspaceId)+"/quotes/"+encodeURIComponent(id),"PUT",payload);
+  }
+  approveQuote(workspaceId:string,id:string,payload:{revision:number;evidence_url:string;summary:string}) {
+    return this.request<{status:"approved";approval_id:string;revision:number}>("v1/workspaces/"+encodeURIComponent(workspaceId)+"/quotes/"+encodeURIComponent(id)+"/approve","POST",payload);
+  }
   listQuotes(workspaceId: string, companyId: string) {
-    return this.request<unknown[]>("v1/workspaces/" + encodeURIComponent(workspaceId) + "/quotes?company_id=" + encodeURIComponent(companyId));
+    return this.request<ApiQuote[]>("v1/workspaces/" + encodeURIComponent(workspaceId) + "/quotes?company_id=" + encodeURIComponent(companyId));
   }
 }

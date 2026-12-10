@@ -10,7 +10,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select, update, inspect
+from sqlalchemy import select, update, inspect, delete
 from sqlalchemy.orm import Session
 
 from app.db import get_db
@@ -170,6 +170,10 @@ class QuoteIn(StrictIn):
     tax_percent: Decimal = Field(default=Decimal("0"), ge=0, le=100)
     deposit_percent: Decimal = Field(default=Decimal("0"), ge=0, le=100)
     items: list[QuoteLineIn] = Field(min_length=1, max_length=100)
+
+
+class QuoteEditIn(QuoteIn):
+    revision: int = Field(ge=1)
 
 
 class ApproveQuoteIn(EvidenceIn):
@@ -492,6 +496,34 @@ def create_quote(workspace_id: UUID, data: QuoteIn,
     return response
 
 
+@router.put("/quotes/{quote_id}")
+def edit_quote(workspace_id: UUID, quote_id: UUID, data: QuoteEditIn,
+               db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
+    authorize(db, workspace_id, actor, write=True)
+    quote = db.scalar(select(Proposal).join(Company, Proposal.company_id==Company.id)
+        .where(Proposal.id==quote_id, Company.workspace_id==workspace_id)
+        .with_for_update(of=Proposal))
+    if quote is None:
+        raise HTTPException(status_code=404, detail="Quote not found")
+    authorize_company(db, workspace_id, quote.company_id, actor, write=True)
+    if quote.status != "draft" or quote.revision != data.revision:
+        raise HTTPException(status_code=409, detail="Quote version/status changed")
+    if quote.company_id != data.company_id or quote.template_id != data.template_id:
+        raise HTTPException(status_code=422, detail="Company and template snapshot cannot change")
+    validate_company_client(db, quote.company_id, data.client_id)
+    for key, value in data.model_dump(exclude={"items","revision","company_id","template_id"}).items():
+        setattr(quote,key,value)
+    quote.revision += 1
+    db.execute(delete(ProposalLineItem).where(ProposalLineItem.proposal_id==quote.id))
+    for index,item in enumerate(data.items):
+        db.add(ProposalLineItem(proposal_id=quote.id,item_order=index,**item.model_dump()))
+    audit(db,workspace_id,actor,"update","quote",quote.id)
+    db.flush()
+    response=quote_data(db,quote)
+    db.commit()
+    return response
+
+
 @router.post("/quotes/{quote_id}/approve", status_code=201)
 def approve_quote(workspace_id: UUID, quote_id: UUID, data: ApproveQuoteIn,
                   db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
@@ -499,6 +531,7 @@ def approve_quote(workspace_id: UUID, quote_id: UUID, data: ApproveQuoteIn,
     quote = db.scalar(
         select(Proposal).join(Company, Proposal.company_id==Company.id)
         .where(Proposal.id==quote_id, Company.workspace_id==workspace_id)
+        .with_for_update(of=Proposal)
     )
     if quote is None:
         raise HTTPException(status_code=404, detail="Quote not found")
