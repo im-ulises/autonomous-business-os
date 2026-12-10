@@ -247,6 +247,8 @@ def project_details(workspace_id: UUID, project_id: UUID,
 def save_project_details(workspace_id: UUID, project_id: UUID, data: ProjectDetailsIn,
                          db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
     project = authorize_project(db, workspace_id, project_id, actor, write=True)
+    if data.client_id is not None and data.client_id != project.client_id:
+        authorize_company(db, workspace_id, project.company_id, actor, write=True)
     validate_company_client(db, project.company_id, data.client_id)
     if data.priority is not None: project.priority = data.priority
     if data.stage_override is not None: project.stage = data.stage_override

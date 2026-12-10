@@ -66,6 +66,19 @@ class ClientIn(BaseModel):
     contact_phone: str = Field(default="", max_length=80)
 
 
+class ClientPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str | None = Field(default=None, min_length=1, max_length=160)
+    notes: str | None = Field(default=None, max_length=10000)
+    description: str | None = Field(default=None, max_length=50000)
+    industry: str | None = Field(default=None, max_length=160)
+    brand_color: str | None = Field(default=None, max_length=32)
+    website: str | None = Field(default=None, max_length=2048)
+    contact_name: str | None = Field(default=None, max_length=160)
+    contact_email: str | None = Field(default=None, max_length=320)
+    contact_phone: str | None = Field(default=None, max_length=80)
+
+
 class ClientOut(Out):
     id: UUID
     company_id: UUID

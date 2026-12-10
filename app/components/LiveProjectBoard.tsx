@@ -19,10 +19,13 @@ type Props = {
   selectedId: string;
   disabled: boolean;
   onSelect: (id:string) => void;
+  canMove: boolean;
+  onMove: (id:string, stage: ApiProject["stage"]) => void;
 };
 
 /** Presentation only: server rows and callbacks, no local business storage. */
-export function LiveProjectBoard({projects,companies,selectedId,disabled,onSelect}: Props) {
+export function LiveProjectBoard({projects,companies,selectedId,disabled,onSelect,canMove,onMove}: Props) {
+  const [dragged,setDragged] = useState<string | null>(null);
   const [mode,setMode] = useState<"board"|"list">("board");
   const [query,setQuery] = useState("");
   const [priority,setPriority] = useState<"all"|ApiProject["priority"]>("all");
@@ -61,15 +64,21 @@ export function LiveProjectBoard({projects,companies,selectedId,disabled,onSelec
       {mode==="board" ? <div className="pm-board-wrap"><div className="pm-kanban">
         {STAGES.map(stage=>{
           const cards=filtered.filter(p=>p.stage===stage.key);
-          return <div key={stage.key} className={"pm-column pm-column-"+stage.key}>
+          return <div key={stage.key} className={"pm-column pm-column-"+stage.key}
+            onDragOver={e=>{if(canMove && !disabled && dragged) e.preventDefault();}}
+            onDrop={e=>{e.preventDefault(); const id=dragged; setDragged(null);
+              if(!id || !canMove || disabled) return;
+              const p=projects.find(row=>row.id===id);
+              if(p && !p.archived_at && p.stage!==stage.key) onMove(id,stage.key);
+            }}>
             <div className="pm-column-head"><div><span className={"pm-stage-indicator pm-stage-indicator-"+stage.key}/><strong>{stage.name}</strong><span className="pm-column-count">{cards.length}</span></div><small>{stage.hint}</small></div>
-            <div className="pm-column-cards">{cards.map(p=><button key={p.id} type="button" disabled={disabled} aria-pressed={selectedId===p.id} className={"pm-board-card pm-priority-border-"+p.priority} onClick={()=>onSelect(p.id)}>
+            <div className="pm-column-cards">{cards.map(p=><button key={p.id} type="button" disabled={disabled} aria-pressed={selectedId===p.id} className={"pm-board-card pm-priority-border-"+p.priority} draggable={canMove && !disabled && !p.archived_at} onDragStart={e=>{if(!canMove || disabled || p.archived_at){e.preventDefault();return;}e.dataTransfer.setData("text/plain",p.id);e.dataTransfer.effectAllowed="move";setDragged(p.id);}} onDragEnd={()=>setDragged(null)} onClick={()=>onSelect(p.id)}>
               <span className="pm-card-client">{companyName(p)}</span>
               <strong>{p.name}{p.archived_at?" · Archivado":""}</strong>
               <small className="pm-card-description">{p.description || "Sin descripción"}</small>
               <span className="pm-card-bottom">{priorityBadge(p)}</span>
               {p.due_date && <span className="pm-card-due"><CalendarDays size={12}/>{p.due_date}</span>}
-            </button>)}{!cards.length && <div className="pm-column-empty">Sin proyectos</div>}</div>
+            </button>)}{!cards.length && <div className="pm-column-empty">{canMove ? "Arrastra un proyecto aquí" : "Sin proyectos"}</div>}</div>
           </div>;
         })}
       </div></div> : <div className="pm-list">

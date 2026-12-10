@@ -65,3 +65,5 @@
 .live-project-board .pm-board-card:active{cursor:pointer;}
 .live-project-board .pm-shell{color:#eff1f6;}
 @media(max-width:760px){.live-project-board{padding:14px;}}
+
+.collab-client{border-top:1px solid #283342;padding-top:18px;margin-top:18px;}

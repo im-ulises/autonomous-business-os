@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.db import get_db, get_health_db
 from app.models import AuditEvent, Client, Company, CompanyMembership, Membership, Mission, Project, ProjectMembership, Task, Workspace
 from app.schemas import (
-    ArchiveIn, AuditOut, ClientIn, ClientOut, CompanyIn, CompanyOut, MissionIn, MissionOut,
+    ArchiveIn, AuditOut, ClientIn, ClientOut, ClientPatch, CompanyIn, CompanyOut, MissionIn, MissionOut,
     ProjectIn, ProjectOut, ProjectPatch, TaskIn, TaskOut, TaskPatch, MyTaskOut, WorkspaceOut, CompanyGrantIn, CompanyGrantOut,
     WorkspaceMemberIn, WorkspaceMemberOut, ProjectGrantIn, ProjectGrantOut,
 )
@@ -173,6 +173,29 @@ def create_client(workspace_id: UUID, payload: ClientIn, db: Session = Depends(g
     return client
 
 
+@app.patch("/v1/workspaces/{workspace_id}/clients/{client_id}", response_model=ClientOut)
+def edit_client(workspace_id: UUID, client_id: UUID, payload: ClientPatch,
+                db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
+    authorize(db, workspace_id, actor, write=True)
+    client = db.scalar(select(Client).join(Company, Company.id == Client.company_id).where(
+        Client.id == client_id, Company.workspace_id == workspace_id))
+    if client is None:
+        raise HTTPException(status_code=404, detail="Client not found")
+    company_for(db, workspace_id, client.company_id, actor, write=True)
+    changes = payload.model_dump(exclude_unset=True)
+    if not changes or any(value is None for value in changes.values()):
+        raise HTTPException(status_code=422, detail="Provide non-null client fields")
+    if "name" in changes:
+        changes["name"] = changes["name"].strip()
+        if not changes["name"]:
+            raise HTTPException(status_code=422, detail="Client name is required")
+    for key, value in changes.items():
+        setattr(client, key, value)
+    audit(db, workspace_id, actor, "update", "client", client.id)
+    db.commit()
+    return client
+
+
 @app.get("/v1/workspaces/{workspace_id}/projects", response_model=list[ProjectOut])
 def projects(workspace_id: UUID, company_id: UUID, include_archived: bool = False, db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
     member = authorize(db, workspace_id, actor)
@@ -219,8 +242,10 @@ def edit_project(workspace_id: UUID, project_id: UUID, payload: ProjectPatch, db
     authorize(db, workspace_id, actor, write=True)
     project = project_for(db, workspace_id, project_id, actor, write=True)
     changes = payload.model_dump(exclude_unset=True)
-    if changes.get("client_id"):
-        client_for_company(db, project.company_id, changes["client_id"])
+    if "client_id" in changes and changes["client_id"] != project.client_id:
+        company_for(db, workspace_id, project.company_id, actor, write=True)
+        if changes["client_id"] is not None:
+            client_for_company(db, project.company_id, changes["client_id"])
     for key, value in changes.items():
         if key not in ("due_date", "client_id") and value is None:
             raise HTTPException(status_code=422, detail=f"{key} cannot be null")

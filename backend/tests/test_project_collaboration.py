@@ -287,3 +287,36 @@ def test_archive_is_reversible_owner_only_and_excluded_from_personal_backlog():
         assert client.get(base + "/my-tasks").json()[0]["id"] == task["id"]
     finally:
         cleanup(engine)
+
+
+def test_client_directory_update_and_project_link_permissions():
+    client, wid, _, engine = make_client()
+    editor, viewer = str(uuid4()), str(uuid4())
+    base = f"/v1/workspaces/{wid}"
+    try:
+        company = client.post(base + "/companies",json={"name":"CRM"}).json()
+        other = client.post(base + "/companies",json={"name":"Other"}).json()
+        row = client.post(base + "/clients",json={"company_id":company["id"],"name":"Customer"}).json()
+        foreign = client.post(base + "/clients",json={"company_id":other["id"],"name":"Foreign"}).json()
+        project = client.post(base + "/projects",json={"company_id":company["id"],"name":"Work"}).json()
+        purl = base + "/projects/" + project["id"]
+        curl = base + "/clients/" + row["id"]
+        assert client.patch(curl,json={"contact_name":"Contact","notes":"Saved"}).json()["notes"] == "Saved"
+        assert client.patch(curl,json={"company_id":other["id"]}).status_code == 422
+        assert client.patch(curl,json={"name":None}).status_code == 422
+        assert client.patch(purl,json={"client_id":foreign["id"]}).status_code == 422
+        assert client.patch(purl,json={"client_id":row["id"]}).json()["client_id"] == row["id"]
+        for subject, role in ((editor,"editor"),(viewer,"viewer")):
+            assert client.post(base + "/members",json={"subject":subject,"role":role}).status_code == 201
+            assert client.post(purl + "/members",json={"subject":subject,"role":role}).status_code == 201
+        sign_in(editor)
+        assert client.patch(curl,json={"notes":"Forbidden"}).status_code in (403,404)
+        assert client.patch(purl,json={"client_id":None}).status_code in (403,404)
+        assert client.patch(purl,json={"stage":"active"}).status_code == 200
+        sign_in(viewer)
+        assert client.patch(purl,json={"stage":"waiting"}).status_code == 403
+        sign_in("owner")
+        assert client.patch(purl,json={"client_id":None}).json()["client_id"] is None
+        assert client.get(base + "/clients",params={"company_id":company["id"]}).json()[0]["contact_name"] == "Contact"
+    finally:
+        cleanup(engine)

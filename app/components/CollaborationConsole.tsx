@@ -5,7 +5,7 @@ import { createClient, type Session } from "@supabase/supabase-js";
 import { createBoundTokenProvider, sameScope, type RequestScope } from "@/lib/session-guard";
 import { LiveProjectBoard } from "./LiveProjectBoard";
 import {
-  AutonomousApiClient, type ApiCompany, type ApiProject, type ApiProjectMember,
+  AutonomousApiClient, type ApiClient, type ApiClientPatch, type ApiCompany, type ApiProject, type ApiProjectMember,
   type ApiProjectDetails, type ApiProjectNotesPatch, type ApiProjectPatch, type ApiTaskPatch,
   type ApiTask, type ApiMyTask, type ApiWorkspaceMember,
 } from "@/lib/api-client";
@@ -32,6 +32,8 @@ export function CollaborationConsole() {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [workspaceId, setWorkspaceId] = useState("");
   const [companies, setCompanies] = useState<ApiCompany[]>([]);
+  const [clients, setClients] = useState<ApiClient[]>([]);
+  const [directoryCompany, setDirectoryCompany] = useState("");
   const [projects, setProjects] = useState<ApiProject[]>([]);
   const [showArchived, setShowArchived] = useState(false);
   const [members, setMembers] = useState<ApiWorkspaceMember[]>([]);
@@ -96,7 +98,7 @@ export function CollaborationConsole() {
         setBusy(false); setSent(false);
         projectRequest.current++; taskRequest.current++; myTaskRequest.current++;
         setMyTasks([]); setMyTasksLoading(false); setMyTasksError("");
-        setWorkspaces([]); setWorkspaceId(""); setCompanies([]); setProjects([]);
+        setWorkspaces([]); setWorkspaceId(""); setCompanies([]); setClients([]); setDirectoryCompany(""); setProjects([]);
         setMembers([]); setSelectedProjectId(""); setTasks([]); setAssignees([]); setShares([]); setProjectDetails(null);
         setCompanyId(""); setCompanyName(""); setProjectName(""); setTaskName("");
         setNewMemberId(""); setShareSubject(""); setError(""); setLoading(false);
@@ -134,7 +136,7 @@ export function CollaborationConsole() {
       scope.current = {...scope.current, subject, workspace, project: ""};
       projectRequest.current++; taskRequest.current++; myTaskRequest.current++;
         setMyTasks([]); setMyTasksLoading(false); setMyTasksError("");
-      setCompanies([]); setProjects([]); setMembers([]); setTasks([]); setAssignees([]); setShares([]); setProjectDetails(null);
+      setCompanies([]); setClients([]); setDirectoryCompany(""); setProjects([]); setMembers([]); setTasks([]); setAssignees([]); setShares([]); setProjectDetails(null);
       setSelectedProjectId(""); setCompanyId("");
     }
     setWorkspaces(next);
@@ -161,10 +163,11 @@ export function CollaborationConsole() {
       ]);
       const byCompany = await Promise.all(companyRows.map(c => api.listProjects(workspaceId, c.id, true)));
       const memberRows = isOwner ? await api.listWorkspaceMembers(workspaceId) : [];
+      const clientRows = isOwner ? (await Promise.all(companyRows.map(c => api.listClients(workspaceId,c.id)))).flat() : [];
       if (!current()) return;
       const merged = new Map<string, ApiProject>();
       [...byCompany.flat(), ...sharedRows].forEach(p => merged.set(p.id, p));
-      setCompanies(companyRows);
+      setCompanies(companyRows); setClients(clientRows);
       setProjects([...merged.values()].sort((a, b) => b.created_at.localeCompare(a.created_at)));
       setMembers(memberRows);
       if (!merged.has(scope.current.project)) {
@@ -172,7 +175,7 @@ export function CollaborationConsole() {
         setSelectedProjectId(""); setTasks([]); setAssignees([]); setShares([]); setProjectDetails(null);
       }
     } catch (e) {
-      if (current()) { setCompanies([]); setProjects([]); setMembers([]);
+      if (current()) { setCompanies([]); setClients([]); setDirectoryCompany(""); setProjects([]); setMembers([]);
         scope.current.project = ""; taskRequest.current++;
         setSelectedProjectId(""); setTasks([]); setAssignees([]); setShares([]); setProjectDetails(null); setError(String(e)); throw e; }
     } finally {
@@ -181,7 +184,7 @@ export function CollaborationConsole() {
   }, [api, workspaceId, isOwner, subject, identityEpoch]);
 
   useEffect(() => {
-    if (!workspaceId) { setCompanies([]); setProjects([]); setMembers([]); return; }
+    if (!workspaceId) { setCompanies([]); setClients([]); setDirectoryCompany(""); setProjects([]); setMembers([]); return; }
     void refreshProjects().catch(() => { /* current errors are handled in refreshProjects */ });
   }, [refreshProjects, workspaceId]);
 
@@ -314,7 +317,7 @@ export function CollaborationConsole() {
               scope.current = {...scope.current, subject, workspace: e.target.value, project: ""};
               projectRequest.current++; taskRequest.current++; myTaskRequest.current++;
         setMyTasks([]); setMyTasksLoading(false); setMyTasksError("");
-              setCompanies([]); setProjects([]); setMembers([]); setTasks([]); setAssignees([]); setShares([]); setProjectDetails(null);
+              setCompanies([]); setClients([]); setDirectoryCompany(""); setProjects([]); setMembers([]); setTasks([]); setAssignees([]); setShares([]); setProjectDetails(null);
               setCompanyId(""); setSelectedProjectId(""); setWorkspaceId(e.target.value);
             }}>
             {workspaces.map(w => <option key={w.id} value={w.id}>{w.name} · {w.role}</option>)}
@@ -349,9 +352,10 @@ export function CollaborationConsole() {
               </div>
               {error && <p role="alert" className="collab-error">{error}</p>}
               <LiveProjectBoard key={subject + ":" + identityEpoch + ":" + workspaceId} projects={visibleProjects} companies={companies}
-                selectedId={selectedProjectId} disabled={busy || loading} onSelect={selectProject}/>
+                selectedId={selectedProjectId} disabled={busy || loading} onSelect={selectProject} canMove={mayRequestWrite}
+                onMove={(id,stage)=>void perform(async()=>{await liveApi.updateProject(workspaceId,id,{stage}); await refreshProjects();})}/>
               <div className="collab-panel">
-                <p>Espacio conectado a la API. Los módulos de documentos, clientes, software, cotizaciones, marca y agentes de la consola anterior todavía no están disponibles aquí.</p>
+                <p>Espacio conectado a la API. Los módulos de documentos, software, cotizaciones, marca y agentes de la consola anterior todavía no están disponibles aquí.</p>
               </div>
               <div className="collab-panel">
                 <div className="collab-section-title">Mis tareas pendientes <span>{myTasks.length}</span></div>
@@ -388,6 +392,40 @@ export function CollaborationConsole() {
                     <button disabled={busy}>Crear</button>
                   </form>
                 </div>
+              </div>}
+              {isOwner && <div className="collab-panel">
+                <h2>Clientes</h2>
+                <label>Empresa<select value={directoryCompany} disabled={busy || loading} onChange={e=>setDirectoryCompany(e.target.value)}>
+                  <option value="">Selecciona empresa</option>{companies.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
+                </select></label>
+                {directoryCompany && <>
+                  <form key={directoryCompany} className="collab-form" onSubmit={e=>{
+                    e.preventDefault();const form=e.currentTarget;const data=new FormData(form);
+                    const name=String(data.get("name")||"").trim();
+                    if(!name){setError("El nombre es obligatorio.");return;}
+                    void perform(async()=>{await liveApi.createClient(workspaceId,{company_id:directoryCompany,name});await refreshProjects();},()=>form.reset());
+                  }}>
+                    <label>Nuevo cliente<input name="name" required maxLength={160}/></label><button disabled={busy || loading}>Crear cliente</button>
+                  </form>
+                  {clients.filter(c=>c.company_id===directoryCompany).map(c=><form key={JSON.stringify(c)} className="collab-form collab-client" onSubmit={e=>{
+                    e.preventDefault();const data=new FormData(e.currentTarget);const patch:ApiClientPatch={};
+                    for(const field of ["name","description","industry","website","contact_name","contact_email","contact_phone","notes"] as const){
+                      const value=String(data.get(field)||"");if(value!==c[field])patch[field]=value;
+                    }
+                    if(!Object.keys(patch).length)return;
+                    void perform(async()=>{await liveApi.updateClient(workspaceId,c.id,patch);await refreshProjects();});
+                  }}>
+                    <label>Nombre<input name="name" defaultValue={c.name} required maxLength={160}/></label>
+                    <label>Descripción<textarea name="description" defaultValue={c.description} maxLength={50000}/></label>
+                    <label>Industria<input name="industry" defaultValue={c.industry} maxLength={160}/></label>
+                    <label>Sitio web<input name="website" defaultValue={c.website} maxLength={2048}/></label>
+                    <label>Contacto<input name="contact_name" defaultValue={c.contact_name} maxLength={160}/></label>
+                    <label>Correo<input name="contact_email" defaultValue={c.contact_email} maxLength={320}/></label>
+                    <label>Teléfono<input name="contact_phone" defaultValue={c.contact_phone} maxLength={80}/></label>
+                    <label>Notas<textarea name="notes" defaultValue={c.notes} maxLength={10000}/></label>
+                    <button disabled={busy || loading}>Guardar cliente</button>
+                  </form>)}
+                </>}
               </div>}
               {isOwner && <div className="collab-panel">
                 <h2>Miembros del equipo</h2>
@@ -433,6 +471,7 @@ export function CollaborationConsole() {
                   if (stage !== selected.stage) patch.stage = stage;
                   if (priority !== selected.priority) patch.priority = priority;
                   if (due_date !== (selected.due_date || null)) patch.due_date = due_date;
+                  if(isOwner){const clientId=String(data.get("client_id")||"")||null;if(clientId!==(selected.client_id||null))patch.client_id=clientId;}
                   if (!Object.keys(patch).length) return;
                   void perform(async () => {
                     await liveApi.updateProject(workspaceId, selected.id, patch);
@@ -451,6 +490,9 @@ export function CollaborationConsole() {
                     <option value="high">Alta</option><option value="critical">Crítica</option>
                   </select></label>
                   <label>Fecha de entrega<input name="due_date" type="date" defaultValue={selected.due_date || ""}/></label>
+                  {isOwner && <label>Cliente<select name="client_id" defaultValue={selected.client_id || ""}>
+                    <option value="">Sin cliente</option>{clients.filter(c=>c.company_id===selected.company_id).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}
+                  </select></label>}
                   <button disabled={busy || loading}>Guardar proyecto</button>
                 </form>}
                 {selectedDetails && <div>

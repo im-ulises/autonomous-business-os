@@ -17,6 +17,8 @@ export type ApiClient = {
   website: string; contact_name: string; contact_email: string;
   contact_phone: string; created_at: string;
 };
+export type ApiClientPatch = Partial<Omit<ApiClient, "id" | "company_id" | "created_at">>;
+export type ApiClientCreate = Pick<ApiClient,"company_id" | "name"> & ApiClientPatch;
 export type ApiProject = {
   id: string; company_id: string; name: string; description: string;
   stage: Project["stage"]; created_at: string; archived_at: string | null;
@@ -234,6 +236,12 @@ export class AutonomousApiClient {
   }
   listCompanies(workspaceId: string) {
     return this.request<ApiCompany[]>("v1/workspaces/" + encodeURIComponent(workspaceId) + "/companies");
+  }
+  createClient(workspaceId: string, payload: ApiClientCreate) {
+    return this.request<ApiClient>("v1/workspaces/" + encodeURIComponent(workspaceId) + "/clients", "POST", payload);
+  }
+  updateClient(workspaceId: string, clientId: string, patch: ApiClientPatch) {
+    return this.request<ApiClient>("v1/workspaces/" + encodeURIComponent(workspaceId) + "/clients/" + encodeURIComponent(clientId), "PATCH", patch);
   }
   listClients(workspaceId: string, companyId: string) {
     return this.request<ApiClient[]>("v1/workspaces/" + encodeURIComponent(workspaceId) + "/clients?company_id=" + encodeURIComponent(companyId));
