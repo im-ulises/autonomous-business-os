@@ -10,7 +10,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select, update, inspect
+from sqlalchemy import select, update, inspect, delete
 from sqlalchemy.orm import Session
 
 from app.db import get_db
@@ -99,6 +99,10 @@ class EvidenceIn(StrictIn):
     summary: str = Field(min_length=1, max_length=20000)
 
 
+class MilestoneProgressIn(StrictIn):
+    done: bool
+
+
 class SoftwareReviewIn(EvidenceIn):
     level: Literal["implemented", "staging", "accepted"]
 
@@ -172,11 +176,16 @@ class QuoteIn(StrictIn):
     items: list[QuoteLineIn] = Field(min_length=1, max_length=100)
 
 
+class QuoteEditIn(QuoteIn):
+    revision: int = Field(ge=1)
+
+
 class ApproveQuoteIn(EvidenceIn):
     revision: int = Field(ge=1)
 
 
 def software_company(db: Session, wid: UUID, software_id: UUID, actor: Principal, write=False):
+    authorize(db, wid, actor, write=write)
     row = db.scalar(
         select(SoftwareProduct).join(Company, SoftwareProduct.company_id == Company.id)
         .where(SoftwareProduct.id == software_id, Company.workspace_id == wid)
@@ -247,6 +256,8 @@ def project_details(workspace_id: UUID, project_id: UUID,
 def save_project_details(workspace_id: UUID, project_id: UUID, data: ProjectDetailsIn,
                          db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
     project = authorize_project(db, workspace_id, project_id, actor, write=True)
+    if data.client_id is not None and data.client_id != project.client_id:
+        authorize_company(db, workspace_id, project.company_id, actor, write=True)
     validate_company_client(db, project.company_id, data.client_id)
     if data.priority is not None: project.priority = data.priority
     if data.stage_override is not None: project.stage = data.stage_override
@@ -262,6 +273,34 @@ def save_project_details(workspace_id: UUID, project_id: UUID, data: ProjectDeta
     audit(db, workspace_id, actor, "update", "project_details", project_id)
     db.commit()
     return {"project_id":project_id, "updated":True}
+
+
+class ProjectNotesPatch(StrictIn):
+    brief: str | None = Field(default=None, max_length=50000)
+    notes: str | None = Field(default=None, max_length=50000)
+
+
+@router.patch("/project-details/{project_id}")
+def patch_project_notes(workspace_id: UUID, project_id: UUID, data: ProjectNotesPatch,
+                        db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
+    # Project metadata has its own PATCH endpoint. A partial notes update
+    # must not silently reset brief, priority, client or due date.
+    project = authorize_project(db, workspace_id, project_id, actor, write=True)
+    changes = data.model_dump(exclude_unset=True)
+    if not changes or any(value is None for value in changes.values()):
+        raise HTTPException(status_code=422, detail="Provide non-null brief or notes")
+    # Serialize first-time creation of a detail row with other note patches.
+    db.execute(select(Project.id).where(Project.id == project.id).with_for_update())
+    details = db.get(ProjectDetail, project_id)
+    if details is None:
+        details = ProjectDetail(project_id=project_id)
+        db.add(details)
+    for key, value in changes.items():
+        setattr(details, key, value)
+    db.flush()
+    audit(db, workspace_id, actor, "update", "project_details", project_id)
+    db.commit()
+    return {"project_id": project_id, "updated": True}
 
 
 @router.get("/software-products")
@@ -303,6 +342,30 @@ def create_software(workspace_id: UUID, data: SoftwareIn,
     return response
 
 
+@router.patch("/software-milestones/{milestone_id}/progress")
+def set_milestone_progress(workspace_id: UUID, milestone_id: UUID, data: MilestoneProgressIn,
+                           db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
+    authorize(db, workspace_id, actor, write=True)
+    item = db.scalar(
+        select(SoftwareMilestone).join(SoftwarePhase,SoftwareMilestone.phase_id==SoftwarePhase.id)
+        .join(SoftwareProduct,SoftwarePhase.software_id==SoftwareProduct.id)
+        .join(Company,SoftwareProduct.company_id==Company.id)
+        .where(SoftwareMilestone.id==milestone_id,Company.workspace_id==workspace_id)
+        .with_for_update(of=SoftwareMilestone)
+    )
+    if item is None:
+        raise HTTPException(status_code=404,detail="Milestone not found")
+    phase = db.get(SoftwarePhase,item.phase_id)
+    software_company(db,workspace_id,phase.software_id,actor,write=True)
+    if item.done != data.done:
+        item.done = data.done
+        audit(db,workspace_id,actor,"complete" if data.done else "reopen","software_milestone",item.id)
+        db.flush()
+    response = rowdict(item)
+    db.commit()
+    return response
+
+
 @router.post("/software-milestones/{milestone_id}/reviews", status_code=201)
 def review_milestone(workspace_id: UUID, milestone_id: UUID, data: SoftwareReviewIn,
                      db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
@@ -329,6 +392,7 @@ def review_milestone(workspace_id: UUID, milestone_id: UUID, data: SoftwareRevie
 
 
 def department_for(db: Session, workspace_id: UUID, did: UUID, actor: Principal, write=False):
+    authorize(db, workspace_id, actor, write=write)
     row = db.scalar(
         select(Department).join(Company,Department.company_id==Company.id)
         .where(Department.id==did, Company.workspace_id==workspace_id)
@@ -462,6 +526,34 @@ def create_quote(workspace_id: UUID, data: QuoteIn,
     return response
 
 
+@router.put("/quotes/{quote_id}")
+def edit_quote(workspace_id: UUID, quote_id: UUID, data: QuoteEditIn,
+               db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
+    authorize(db, workspace_id, actor, write=True)
+    quote = db.scalar(select(Proposal).join(Company, Proposal.company_id==Company.id)
+        .where(Proposal.id==quote_id, Company.workspace_id==workspace_id)
+        .with_for_update(of=Proposal))
+    if quote is None:
+        raise HTTPException(status_code=404, detail="Quote not found")
+    authorize_company(db, workspace_id, quote.company_id, actor, write=True)
+    if quote.status != "draft" or quote.revision != data.revision:
+        raise HTTPException(status_code=409, detail="Quote version/status changed")
+    if quote.company_id != data.company_id or quote.template_id != data.template_id:
+        raise HTTPException(status_code=422, detail="Company and template snapshot cannot change")
+    validate_company_client(db, quote.company_id, data.client_id)
+    for key, value in data.model_dump(exclude={"items","revision","company_id","template_id"}).items():
+        setattr(quote,key,value)
+    quote.revision += 1
+    db.execute(delete(ProposalLineItem).where(ProposalLineItem.proposal_id==quote.id))
+    for index,item in enumerate(data.items):
+        db.add(ProposalLineItem(proposal_id=quote.id,item_order=index,**item.model_dump()))
+    audit(db,workspace_id,actor,"update","quote",quote.id)
+    db.flush()
+    response=quote_data(db,quote)
+    db.commit()
+    return response
+
+
 @router.post("/quotes/{quote_id}/approve", status_code=201)
 def approve_quote(workspace_id: UUID, quote_id: UUID, data: ApproveQuoteIn,
                   db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
@@ -469,6 +561,7 @@ def approve_quote(workspace_id: UUID, quote_id: UUID, data: ApproveQuoteIn,
     quote = db.scalar(
         select(Proposal).join(Company, Proposal.company_id==Company.id)
         .where(Proposal.id==quote_id, Company.workspace_id==workspace_id)
+        .with_for_update(of=Proposal)
     )
     if quote is None:
         raise HTTPException(status_code=404, detail="Quote not found")
@@ -487,6 +580,11 @@ def approve_quote(workspace_id: UUID, quote_id: UUID, data: ApproveQuoteIn,
     if result.rowcount != 1:
         db.rollback()
         raise HTTPException(status_code=409, detail="Quote version/status changed")
+    # Reload the committed revision within this transaction. PostgreSQL
+    # canonicalizes the snapshot again from locked rows at the DB boundary;
+    # the SQLite contract adapter uses this equivalent server-built payload.
+    db.refresh(quote)
+    payload = quote_data(db, quote)
     def json_safe(value):
         if isinstance(value, (UUID, Decimal)):
             return str(value)

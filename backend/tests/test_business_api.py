@@ -87,3 +87,32 @@ def test_proposal_workflow_is_not_autonomous_outreach():
         }).status_code == 200
     finally:
         cleanup(engine)
+
+
+def test_library_revision_conflict_and_project_guest_cannot_read_company_library():
+    from uuid import uuid4
+    from test_project_collaboration import sign_in
+    client, wid, _, engine = make_client()
+    guest = str(uuid4())
+    base = f"/v1/workspaces/{wid}"
+    try:
+        cid = client.post(base+"/companies",json={"name":"Library"}).json()["id"]
+        pid = client.post(base+"/projects",json={"company_id":cid,"name":"Work"}).json()["id"]
+        doc = client.post(base+"/documents",json={"company_id":cid,"project_id":pid,"title":"Brief","markdown":"Initial"}).json()
+        brand = client.post(base+"/brand-sheets",json={"company_id":cid,"name":"Guide","data":{"primaryFont":"Inter","colors":[]}}).json()
+        durl = base+"/documents/"+doc["id"]
+        burl = base+"/brand-sheets/"+brand["id"]
+        assert client.patch(durl,json={"revision":1,"markdown":"Changed"}).json()["revision"] == 2
+        assert client.patch(durl,json={"revision":1,"markdown":"Stale"}).status_code == 409
+        assert client.patch(burl,json={"revision":1,"data":{"primaryFont":"Other","colors":[]}}).json()["revision"] == 2
+        assert client.patch(burl,json={"revision":1,"name":"Stale"}).status_code == 409
+        assert client.get(base+"/documents",params={"company_id":cid}).json()[0]["markdown"] == "Changed"
+        assert client.post(base+"/members",json={"subject":guest,"role":"editor"}).status_code == 201
+        assert client.post(base+"/projects/"+pid+"/members",json={"subject":guest,"role":"editor"}).status_code == 201
+        sign_in(guest)
+        for path in ("/documents","/brand-sheets"):
+            assert client.get(base+path,params={"company_id":cid}).status_code in (403,404)
+        assert client.patch(durl,json={"revision":2,"markdown":"Forbidden"}).status_code in (403,404)
+        assert client.patch(burl,json={"revision":2,"name":"Forbidden"}).status_code in (403,404)
+    finally:
+        cleanup(engine)

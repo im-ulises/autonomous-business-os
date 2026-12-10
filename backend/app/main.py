@@ -2,17 +2,18 @@
 import os
 import asyncio
 from uuid import UUID
+from datetime import datetime, timezone
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import select, text, or_, delete
+from sqlalchemy import select, text, or_, delete, case
 from sqlalchemy.orm import Session
 
 from app.db import get_db, get_health_db
 from app.models import AuditEvent, Client, Company, CompanyMembership, Membership, Mission, Project, ProjectMembership, Task, Workspace
 from app.schemas import (
-    AuditOut, ClientIn, ClientOut, CompanyIn, CompanyOut, MissionIn, MissionOut,
-    ProjectIn, ProjectOut, ProjectPatch, TaskIn, TaskOut, TaskPatch, WorkspaceOut, CompanyGrantIn, CompanyGrantOut,
+    ArchiveIn, AuditOut, ClientIn, ClientOut, ClientPatch, CompanyIn, CompanyOut, MissionIn, MissionOut,
+    ProjectIn, ProjectOut, ProjectPatch, TaskIn, TaskOut, TaskPatch, MyTaskOut, WorkspaceOut, CompanyGrantIn, CompanyGrantOut,
     WorkspaceMemberIn, WorkspaceMemberOut, ProjectGrantIn, ProjectGrantOut,
 )
 from app.security import Principal, authorize, authorize_company, authorize_project, authorize_task, get_principal
@@ -86,10 +87,40 @@ def readyz(db: Session = Depends(get_health_db)):
             SELECT count(*) FROM pg_class c
             JOIN pg_namespace n ON n.oid = c.relnamespace
             WHERE n.nspname='public'
-              AND c.relname IN ('evo_workspaces','evo_software_roadmaps','evo_company_memberships')
-              AND c.relrowsecurity AND c.relforcerowsecurity
+              AND c.relname IN (
+                'evo_workspaces','evo_memberships','evo_companies','evo_clients',
+                'evo_projects','evo_tasks','evo_missions','evo_audit_events',
+                'evo_departments','evo_brand_sheets','evo_proposals','evo_documents',
+                'evo_deliverables','evo_software_roadmaps','evo_company_memberships',
+                'evo_project_details','evo_software_products','evo_software_phases',
+                'evo_software_milestones','evo_software_acceptances','evo_department_lessons',
+                'evo_proposal_templates','evo_proposal_line_items','evo_proposal_approval_snapshots',
+                'evo_legacy_import_ids','evo_project_memberships')
+              AND c.relkind='r' AND c.relrowsecurity AND c.relforcerowsecurity
         """))
-        if tables != 3:
+        columns = db.scalar(text("""
+            SELECT count(*) FROM information_schema.columns
+            WHERE table_schema='public' AND (
+              (table_name='evo_tasks' AND column_name IN ('assignee_subject','priority','archived_at'))
+              OR (table_name='evo_projects' AND column_name='archived_at'))
+        """))
+        guards = db.scalar(text("""
+            SELECT count(*) FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
+            JOIN pg_namespace n ON n.oid=c.relnamespace
+            WHERE n.nspname='public' AND NOT t.tgisinternal AND t.tgenabled IN ('O','A')
+              AND (c.relname,t.tgname) IN (
+                ('evo_projects','evo_guard_project_relationship'),
+                ('evo_tasks','evo_guard_task_relationship'),
+                ('evo_tasks','evo_validate_task_assignment'),
+                ('evo_projects','evo_validate_project_archive'),
+                ('evo_tasks','evo_validate_task_archive'),
+                ('evo_department_lessons','evo_validate_lesson_review'),
+                ('evo_proposals','evo_guard_quote'),
+                ('evo_proposal_line_items','evo_guard_quote_line'),
+                ('evo_proposal_approval_snapshots','evo_guard_quote_snapshot'),
+                ('evo_proposals','evo_require_quote_snapshot'))
+        """))
+        if tables != 26 or columns != 4 or guards != 10:
             raise RuntimeError("Required migrations or FORCE RLS missing")
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Database schema or RLS is not ready") from exc
@@ -172,8 +203,31 @@ def create_client(workspace_id: UUID, payload: ClientIn, db: Session = Depends(g
     return client
 
 
+@app.patch("/v1/workspaces/{workspace_id}/clients/{client_id}", response_model=ClientOut)
+def edit_client(workspace_id: UUID, client_id: UUID, payload: ClientPatch,
+                db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
+    authorize(db, workspace_id, actor, write=True)
+    client = db.scalar(select(Client).join(Company, Company.id == Client.company_id).where(
+        Client.id == client_id, Company.workspace_id == workspace_id))
+    if client is None:
+        raise HTTPException(status_code=404, detail="Client not found")
+    company_for(db, workspace_id, client.company_id, actor, write=True)
+    changes = payload.model_dump(exclude_unset=True)
+    if not changes or any(value is None for value in changes.values()):
+        raise HTTPException(status_code=422, detail="Provide non-null client fields")
+    if "name" in changes:
+        changes["name"] = changes["name"].strip()
+        if not changes["name"]:
+            raise HTTPException(status_code=422, detail="Client name is required")
+    for key, value in changes.items():
+        setattr(client, key, value)
+    audit(db, workspace_id, actor, "update", "client", client.id)
+    db.commit()
+    return client
+
+
 @app.get("/v1/workspaces/{workspace_id}/projects", response_model=list[ProjectOut])
-def projects(workspace_id: UUID, company_id: UUID, db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
+def projects(workspace_id: UUID, company_id: UUID, include_archived: bool = False, db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
     member = authorize(db, workspace_id, actor)
     # Project shares do not require access to the full company.
     # DB FORCE RLS enforces the same filter, including direct SQL calls.
@@ -189,6 +243,8 @@ def projects(workspace_id: UUID, company_id: UUID, db: Session = Depends(get_db)
         company = db.get(Company, company_id)
         if company is None or company.workspace_id != workspace_id:
             raise HTTPException(status_code=404, detail="Company not found in workspace")
+    if not include_archived:
+        query = query.where(Project.archived_at.is_(None))
     return db.scalars(query.order_by(Project.created_at.desc())).all()
 
 
@@ -206,13 +262,20 @@ def create_project(workspace_id: UUID, payload: ProjectIn, db: Session = Depends
     return project
 
 
+@app.get("/v1/workspaces/{workspace_id}/projects/{project_id}", response_model=ProjectOut)
+def get_project(workspace_id: UUID, project_id: UUID, db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
+    return project_for(db, workspace_id, project_id, actor)
+
+
 @app.patch("/v1/workspaces/{workspace_id}/projects/{project_id}", response_model=ProjectOut)
 def edit_project(workspace_id: UUID, project_id: UUID, payload: ProjectPatch, db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
     authorize(db, workspace_id, actor, write=True)
     project = project_for(db, workspace_id, project_id, actor, write=True)
     changes = payload.model_dump(exclude_unset=True)
-    if changes.get("client_id"):
-        client_for_company(db, project.company_id, changes["client_id"])
+    if "client_id" in changes and changes["client_id"] != project.client_id:
+        company_for(db, workspace_id, project.company_id, actor, write=True)
+        if changes["client_id"] is not None:
+            client_for_company(db, project.company_id, changes["client_id"])
     for key, value in changes.items():
         if key not in ("due_date", "client_id") and value is None:
             raise HTTPException(status_code=422, detail=f"{key} cannot be null")
@@ -222,17 +285,97 @@ def edit_project(workspace_id: UUID, project_id: UUID, payload: ProjectPatch, db
     return project
 
 
+@app.put("/v1/workspaces/{workspace_id}/projects/{project_id}/archive", response_model=ProjectOut)
+def archive_project(workspace_id: UUID, project_id: UUID, payload: ArchiveIn,
+                    db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
+    authorize(db, workspace_id, actor, owner=True)
+    project = project_for(db, workspace_id, project_id, actor, write=True)
+    if (project.archived_at is not None) != payload.archived:
+        project.archived_at = datetime.now(timezone.utc) if payload.archived else None
+        audit(db, workspace_id, actor, "archive" if payload.archived else "restore", "project", project.id)
+        db.commit()
+    return project
+
+
+def eligible_task_assignees(db: Session, workspace_id: UUID, project: Project):
+    """Only workspace members with current write access to this project."""
+    company_editors = select(CompanyMembership.subject).where(
+        CompanyMembership.company_id == project.company_id, CompanyMembership.role == "editor")
+    project_editors = select(ProjectMembership.subject).where(
+        ProjectMembership.project_id == project.id, ProjectMembership.role == "editor")
+    return db.scalars(select(Membership).where(
+        Membership.workspace_id == workspace_id,
+        or_(Membership.role == "owner",
+            (Membership.role == "editor") & or_(
+                Membership.subject.in_(company_editors), Membership.subject.in_(project_editors)))
+    ).order_by(Membership.subject)).all()
+
+
+def validate_assignment(db: Session, workspace_id: UUID, project: Project,
+                        actor: Principal, subject: str | None):
+    authorize(db, workspace_id, actor, owner=True)
+    if subject is not None and not any(m.subject == subject for m in eligible_task_assignees(db, workspace_id, project)):
+        raise HTTPException(status_code=422, detail="Assignee must have project write access")
+
+
+@app.get("/v1/workspaces/{workspace_id}/projects/{project_id}/task-assignees",
+         response_model=list[WorkspaceMemberOut])
+def task_assignees(workspace_id: UUID, project_id: UUID,
+                   db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
+    authorize(db, workspace_id, actor, owner=True)
+    project = project_for(db, workspace_id, project_id, actor)
+    return eligible_task_assignees(db, workspace_id, project)
+
+
+@app.get("/v1/workspaces/{workspace_id}/my-tasks", response_model=list[MyTaskOut])
+def my_tasks(workspace_id: UUID, limit: int = Query(100, ge=1, le=100),
+             offset: int = Query(0, ge=0), db: Session = Depends(get_db),
+             actor: Principal = Depends(get_principal)):
+    """Open tasks assigned to the caller, with current project write access.
+
+    PostgreSQL FORCE RLS scopes both tasks and projects; joining companies
+    there would hide project-only guests. The SQLite contract-test adapter
+    enforces the equivalent workspace condition explicitly.
+    """
+    member = authorize(db, workspace_id, actor)
+    if member.role not in ("owner", "editor"):
+        return []
+    query = select(Task, Project.name).join(Project, Project.id == Task.project_id).where(
+        Task.assignee_subject == actor.subject, Task.status != "done",
+        Task.archived_at.is_(None), Project.archived_at.is_(None))
+    if db.get_bind().dialect.name != "postgresql":
+        query = query.join(Company, Company.id == Project.company_id).where(
+            Company.workspace_id == workspace_id)
+    if member.role == "editor":
+        company_grants = select(CompanyMembership.company_id).where(
+            CompanyMembership.subject == actor.subject, CompanyMembership.role == "editor")
+        project_grants = select(ProjectMembership.project_id).where(
+            ProjectMembership.subject == actor.subject, ProjectMembership.role == "editor")
+        query = query.where(or_(Project.company_id.in_(company_grants), Project.id.in_(project_grants)))
+    order = case((Task.priority == "critical", 0), (Task.priority == "high", 1),
+                 (Task.priority == "normal", 2), else_=3)
+    rows = db.execute(query.order_by(order, Task.due_date.asc().nulls_last(),
+                                     Task.created_at, Task.id).offset(offset).limit(limit)).all()
+    return [MyTaskOut(**TaskOut.model_validate(task).model_dump(), project_name=name)
+            for task, name in rows]
+
+
 @app.get("/v1/workspaces/{workspace_id}/tasks", response_model=list[TaskOut])
-def tasks(workspace_id: UUID, project_id: UUID, db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
+def tasks(workspace_id: UUID, project_id: UUID, include_archived: bool = False, db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
     authorize(db, workspace_id, actor)
     project_for(db, workspace_id, project_id, actor)
-    return db.scalars(select(Task).where(Task.project_id == project_id).order_by(Task.created_at)).all()
+    query = select(Task).where(Task.project_id == project_id)
+    if not include_archived:
+        query = query.where(Task.archived_at.is_(None))
+    return db.scalars(query.order_by(Task.created_at)).all()
 
 
 @app.post("/v1/workspaces/{workspace_id}/tasks", response_model=TaskOut, status_code=201)
 def create_task(workspace_id: UUID, payload: TaskIn, db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
     authorize(db, workspace_id, actor, write=True)
-    project_for(db, workspace_id, payload.project_id, actor, write=True)
+    project = project_for(db, workspace_id, payload.project_id, actor, write=True)
+    if payload.assignee_subject is not None:
+        validate_assignment(db, workspace_id, project, actor, payload.assignee_subject)
     task = Task(**payload.model_dump())
     db.add(task)
     db.flush()
@@ -241,16 +384,37 @@ def create_task(workspace_id: UUID, payload: TaskIn, db: Session = Depends(get_d
     return task
 
 
+@app.get("/v1/workspaces/{workspace_id}/tasks/{task_id}", response_model=TaskOut)
+def get_task(workspace_id: UUID, task_id: UUID, db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
+    return task_for(db, workspace_id, task_id, actor)
+
+
 @app.patch("/v1/workspaces/{workspace_id}/tasks/{task_id}", response_model=TaskOut)
 def edit_task(workspace_id: UUID, task_id: UUID, payload: TaskPatch, db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
     authorize(db, workspace_id, actor, write=True)
     task = task_for(db, workspace_id, task_id, actor, write=True)
-    for key, value in payload.model_dump(exclude_unset=True).items():
-        if key in ("title", "status") and value is None:
+    changes = payload.model_dump(exclude_unset=True)
+    if "assignee_subject" in changes and changes["assignee_subject"] != task.assignee_subject:
+        project = project_for(db, workspace_id, task.project_id, actor, write=True)
+        validate_assignment(db, workspace_id, project, actor, changes["assignee_subject"])
+    for key, value in changes.items():
+        if key in ("title", "status", "priority") and value is None:
             raise HTTPException(status_code=422, detail=f"{key} cannot be null")
         setattr(task, key, value)
     audit(db, workspace_id, actor, "update", "task", task.id)
     db.commit()
+    return task
+
+
+@app.put("/v1/workspaces/{workspace_id}/tasks/{task_id}/archive", response_model=TaskOut)
+def archive_task(workspace_id: UUID, task_id: UUID, payload: ArchiveIn,
+                 db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
+    authorize(db, workspace_id, actor, owner=True)
+    task = task_for(db, workspace_id, task_id, actor, write=True)
+    if (task.archived_at is not None) != payload.archived:
+        task.archived_at = datetime.now(timezone.utc) if payload.archived else None
+        audit(db, workspace_id, actor, "archive" if payload.archived else "restore", "task", task.id)
+        db.commit()
     return task
 
 
@@ -384,15 +548,15 @@ def remove_workspace_member(
 
 @app.get("/v1/workspaces/{workspace_id}/shared-projects", response_model=list[ProjectOut])
 def shared_projects(
-    workspace_id: UUID, db: Session = Depends(get_db),
+    workspace_id: UUID, include_archived: bool = False, db: Session = Depends(get_db),
     actor: Principal = Depends(get_principal),
 ):
     authorize(db, workspace_id, actor)
-    projects = db.scalars(
-        select(Project).join(ProjectMembership, ProjectMembership.project_id == Project.id)
-        .where(ProjectMembership.subject == actor.subject)
-        .order_by(Project.created_at.desc())
-    ).all()
+    query = select(Project).join(ProjectMembership, ProjectMembership.project_id == Project.id).where(
+        ProjectMembership.subject == actor.subject)
+    if not include_archived:
+        query = query.where(Project.archived_at.is_(None))
+    projects = db.scalars(query.order_by(Project.created_at.desc())).all()
     if db.get_bind().dialect.name != "postgresql":
         projects = [p for p in projects
                     if db.get(Company, p.company_id).workspace_id == workspace_id]

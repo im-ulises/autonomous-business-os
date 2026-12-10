@@ -1,9 +1,9 @@
 """Versioned API contracts; UI demo shapes are not assumed to be production records."""
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 Stage = Literal["idea", "planning", "active", "waiting", "completed"]
 Priority = Literal["low", "normal", "high", "critical"]
@@ -13,6 +13,21 @@ Executor = Literal["unassigned", "forge", "crobi_marketing", "human"]
 
 class Out(BaseModel):
     model_config = ConfigDict(from_attributes=True)
+
+
+class ArchivableOut(Out):
+    archived_at: datetime | None
+
+    @field_validator("archived_at")
+    @classmethod
+    def archive_timestamp_utc(cls, value: datetime | None) -> datetime | None:
+        # SQLite drops tzinfo when round-tripping DateTime(timezone=True).
+        # Stored timestamps are UTC; PostgreSQL returns an aware datetime.
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
 
 
 class WorkspaceOut(Out):
@@ -51,6 +66,19 @@ class ClientIn(BaseModel):
     contact_phone: str = Field(default="", max_length=80)
 
 
+class ClientPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str | None = Field(default=None, min_length=1, max_length=160)
+    notes: str | None = Field(default=None, max_length=10000)
+    description: str | None = Field(default=None, max_length=50000)
+    industry: str | None = Field(default=None, max_length=160)
+    brand_color: str | None = Field(default=None, max_length=32)
+    website: str | None = Field(default=None, max_length=2048)
+    contact_name: str | None = Field(default=None, max_length=160)
+    contact_email: str | None = Field(default=None, max_length=320)
+    contact_phone: str | None = Field(default=None, max_length=80)
+
+
 class ClientOut(Out):
     id: UUID
     company_id: UUID
@@ -64,6 +92,10 @@ class ClientOut(Out):
     contact_email: str
     contact_phone: str
     created_at: datetime
+
+
+class ArchiveIn(BaseModel):
+    archived: bool
 
 
 class ProjectIn(BaseModel):
@@ -85,7 +117,7 @@ class ProjectPatch(BaseModel):
     client_id: UUID | None = None
 
 
-class ProjectOut(Out):
+class ProjectOut(ArchivableOut):
     id: UUID
     company_id: UUID
     client_id: UUID | None
@@ -101,23 +133,33 @@ class ProjectOut(Out):
 class TaskIn(BaseModel):
     project_id: UUID
     title: str = Field(min_length=1, max_length=240)
+    priority: Priority = "normal"
     due_date: date | None = None
+    assignee_subject: str | None = Field(default=None, min_length=1, max_length=255)
 
 
 class TaskPatch(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=240)
     status: TaskStatus | None = None
+    priority: Priority | None = None
     due_date: date | None = None
+    assignee_subject: str | None = Field(default=None, min_length=1, max_length=255)
 
 
-class TaskOut(Out):
+class TaskOut(ArchivableOut):
     id: UUID
     project_id: UUID
     title: str
     status: TaskStatus
+    priority: Priority
     due_date: date | None
+    assignee_subject: str | None
     created_at: datetime
     updated_at: datetime
+
+
+class MyTaskOut(TaskOut):
+    project_name: str
 
 
 class MissionIn(BaseModel):
