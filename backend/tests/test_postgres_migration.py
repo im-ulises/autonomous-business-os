@@ -319,3 +319,48 @@ def test_nested_company_records_and_owner_only_review_rls():
             context(reader)
             assert db.execute("SELECT reviewer_subject FROM evo_software_acceptances WHERE milestone_id=%s", (milestone,)).fetchall() == [(owner,)]
             assert db.execute("SELECT legacy_id FROM evo_legacy_import_ids WHERE workspace_id=%s", (wid,)).fetchall() == []
+
+
+@pytest.mark.skipif(not os.getenv("MIGRATION_TEST_DATABASE_URL"), reason="Requires disposable PostgreSQL")
+def test_task_assignment_trigger_denies_unrelated_subjects_and_editor_reassignment():
+    url = os.environ["MIGRATION_TEST_DATABASE_URL"]
+    wid, cid, pid, tid = (uuid4() for _ in range(4))
+    owner, editor, unrelated = (str(uuid4()) for _ in range(3))
+    with psycopg.connect(url, autocommit=True) as db:
+        db.execute("INSERT INTO evo_workspaces(id,name) VALUES (%s,'Assignment ACL')", (wid,))
+        db.execute("INSERT INTO evo_memberships(workspace_id,subject,role) VALUES "
+                   "(%s,%s,'owner'),(%s,%s,'editor'),(%s,%s,'editor')",
+                   (wid,owner,wid,editor,wid,unrelated))
+        db.execute("INSERT INTO evo_companies(id,workspace_id,name) VALUES (%s,%s,'Company')", (cid,wid))
+        db.execute("INSERT INTO evo_projects(id,company_id,name) VALUES (%s,%s,'Project')", (pid,cid))
+        db.execute("INSERT INTO evo_project_memberships(project_id,subject,role,granted_by) "
+                   "VALUES (%s,%s,'editor',%s)", (pid,editor,owner))
+        db.execute("INSERT INTO evo_tasks(id,project_id,title) VALUES (%s,%s,'Task')", (tid,pid))
+        def context(subject):
+            db.execute("SET LOCAL ROLE autonomous_os_api")
+            db.execute("SELECT set_config('app.subject',%s,true)", (subject,))
+            db.execute("SELECT set_config('app.authorized_workspace',%s,true)", (str(wid),))
+        with db.transaction():
+            context(owner)
+            with pytest.raises(psycopg.errors.CheckViolation):
+                with db.transaction():
+                    db.execute("UPDATE evo_tasks SET assignee_subject=%s WHERE id=%s", (unrelated,tid))
+            assert db.execute("UPDATE evo_tasks SET assignee_subject=%s WHERE id=%s RETURNING assignee_subject",
+                              (editor,tid)).fetchone() == (editor,)
+        with db.transaction():
+            context(editor)
+            assert db.execute("UPDATE evo_tasks SET title='Edited' WHERE id=%s RETURNING title",
+                              (tid,)).fetchone() == ("Edited",)
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                with db.transaction():
+                    db.execute("UPDATE evo_tasks SET assignee_subject=NULL WHERE id=%s", (tid,))
+        with db.transaction():
+            context(owner)
+            db.execute("DELETE FROM evo_project_memberships WHERE project_id=%s AND subject=%s", (pid,editor))
+        with db.transaction():
+            context(editor)
+            assert db.execute("SELECT id FROM evo_tasks WHERE id=%s", (tid,)).fetchone() is None
+        with db.transaction():
+            context(owner)
+            assert db.execute("UPDATE evo_tasks SET assignee_subject=NULL WHERE id=%s RETURNING assignee_subject",
+                              (tid,)).fetchone() == (None,)
