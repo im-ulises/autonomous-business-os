@@ -78,6 +78,11 @@ def test_signed_mcp_calls_preserve_two_user_permissions_and_revocation(monkeypat
             "role":"authenticated","scope":"autonomous.read","client_id":"fixture-client"},
             oauth_key,algorithm="RS256",headers={"kid":"fixture"})
     async def scenario():
+        # Isolate the verified reader/API hop before exercising SDK framing.
+        grant=await verifier.verify_token(oauth(owner))
+        assert grant is not None
+        direct=await reader(grant,f"/v1/workspaces/{wid}/projects/{private}",{})
+        assert direct["name"]=="Private fixture"
         async with mcp_app.router.lifespan_context(mcp_app):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=mcp_app),
                     headers={"Authorization":"Bearer "+oauth(owner)},timeout=15) as owner_http:
@@ -88,7 +93,7 @@ def test_signed_mcp_calls_preserve_two_user_permissions_and_revocation(monkeypat
                         assert len(tools.tools)==10
                         assert not any(t.name.startswith(("create","update","archive")) for t in tools.tools)
                         result=await session.call_tool("get_project",{"workspace_id":str(wid),"project_id":str(private)})
-                        assert not result.isError and "Private fixture" in str(result.content)
+                        assert not result.is_error and "Private fixture" in str(result.content)
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=mcp_app),
                     headers={"Authorization":"Bearer "+oauth(editor)},timeout=15) as editor_http:
                 async with streamable_http_client(RESOURCE,http_client=editor_http) as (read,write):
@@ -96,17 +101,17 @@ def test_signed_mcp_calls_preserve_two_user_permissions_and_revocation(monkeypat
                         await session.initialize()
                         args={"workspace_id":str(wid),"project_id":str(shared)}
                         result=await session.call_tool("get_project",args)
-                        assert not result.isError and "Shared fixture" in str(result.content)
+                        assert not result.is_error and "Shared fixture" in str(result.content)
                         result=await session.call_tool("get_project",{**args,"project_id":str(private)})
-                        assert result.isError and "Private fixture" not in str(result.content)
+                        assert result.is_error and "Private fixture" not in str(result.content)
                         result=await session.call_tool("list_clients",{"workspace_id":str(wid),"company_id":str(cid)})
-                        assert result.isError
+                        assert result.is_error
                         result=await session.call_tool("list_tasks",args)
-                        assert not result.isError and "Synthetic task" in str(result.content)
+                        assert not result.is_error and "Synthetic task" in str(result.content)
                         with psycopg.connect(url,autocommit=True) as conn:
                             conn.execute("DELETE FROM evo_project_memberships WHERE project_id=%s AND subject=%s",(shared,editor))
                         result=await session.call_tool("get_project",args)
-                        assert result.isError
+                        assert result.is_error
         # Direct attempts to reuse delegated assertion for a write fail.
         path=f"/v1/workspaces/{wid}/projects/{shared}"
         now=int(time.time())

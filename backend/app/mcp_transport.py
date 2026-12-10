@@ -67,35 +67,35 @@ def create_mcp_app(*, issuer: str, resource: str, verifier: TokenVerifier,
     @mcp.tool()
     async def list_projects(workspace_id: StrictStr,company_id: StrictStr,include_archived: StrictBool=False) -> str:
         """List accessible projects in a company."""
-        return await invoke("list_projects",locals())
+        return await invoke("list_projects",{"workspace_id":workspace_id,"company_id":company_id,"include_archived":include_archived})
     @mcp.tool()
     async def list_shared_projects(workspace_id: StrictStr,include_archived: StrictBool=False) -> str:
         """List explicitly shared projects."""
-        return await invoke("list_shared_projects",locals())
+        return await invoke("list_shared_projects",{"workspace_id":workspace_id,"include_archived":include_archived})
     @mcp.tool()
     async def get_project(workspace_id: StrictStr,project_id: StrictStr) -> str:
         """Read a project by stable ID."""
-        return await invoke("get_project",locals())
+        return await invoke("get_project",{"workspace_id":workspace_id,"project_id":project_id})
     @mcp.tool()
     async def list_tasks(workspace_id: StrictStr,project_id: StrictStr,include_archived: StrictBool=False) -> str:
         """List accessible tasks of a project."""
-        return await invoke("list_tasks",locals())
+        return await invoke("list_tasks",{"workspace_id":workspace_id,"project_id":project_id,"include_archived":include_archived})
     @mcp.tool()
     async def get_task(workspace_id: StrictStr,task_id: StrictStr) -> str:
         """Read a task by stable ID."""
-        return await invoke("get_task",locals())
+        return await invoke("get_task",{"workspace_id":workspace_id,"task_id":task_id})
     @mcp.tool()
     async def list_my_tasks(workspace_id: StrictStr,limit: StrictInt=50,offset: StrictInt=0) -> str:
         """List open tasks assigned to the current user."""
-        return await invoke("list_my_tasks",locals())
+        return await invoke("list_my_tasks",{"workspace_id":workspace_id,"limit":limit,"offset":offset})
     @mcp.tool()
     async def list_clients(workspace_id: StrictStr,company_id: StrictStr) -> str:
         """List authorized company clients."""
-        return await invoke("list_clients",locals())
+        return await invoke("list_clients",{"workspace_id":workspace_id,"company_id":company_id})
     @mcp.tool()
     async def list_documents(workspace_id: StrictStr,company_id: StrictStr) -> str:
         """List authorized company documents."""
-        return await invoke("list_documents",locals())
+        return await invoke("list_documents",{"workspace_id":workspace_id,"company_id":company_id})
 
     return mcp.streamable_http_app(transport_security=TransportSecuritySettings(
         allowed_hosts=[parsed.netloc],allowed_origins=list(allowed_origins)))
