@@ -8,7 +8,7 @@ gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
 SHA = "a" * 40
 PULL = {"head":{"sha":SHA},"user":{"login":"author"}}
-CHECKS = [{"name":name,"head_sha":SHA,"status":"completed","conclusion":"success"} for name in ("test","typecheck","pyodide-dry-run")]
+CHECKS = [{"name":name,"head_sha":SHA,"status":"completed","conclusion":"success"} for name in ("build","test","typecheck","pyodide-dry-run")]
 REVIEW = {"id":1,"state":"APPROVED","commit_id":SHA,"author_association":"COLLABORATOR","user":{"login":"reviewer","type":"User"}}
 
 

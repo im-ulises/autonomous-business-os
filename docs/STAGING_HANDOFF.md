@@ -18,7 +18,7 @@ stacked delta. Do not merge the historical stack indiscriminately.
    approval evidence and rollback.
 3. Protect the GitHub staging environment, restrict allowed refs and require
    approval. Set RELEASE_PR to the consolidated release PR number if needed.
-   The workflow checks the requested SHA, PR head, three successful checks
+   The workflow checks the requested SHA, PR head, four successful checks
    and an independent human collaborator's approval on that SHA.
    A passing workflow guard does not prove security review quality.
 4. Provision isolated staging database and identity configuration. Do not
@@ -60,3 +60,20 @@ Recheck all live state before writing.
 No production deployment, plan purchase, credentials in Git, direct public
 database exposure, fake users, import of historical approvals as verified,
 or integration with Forge/Hermes/Crobi/Timebox during this gate.
+
+## Consolidation candidate
+
+The release candidate branches from 613ce7b, the complete #31 head, which
+was 155 commits ahead of main with no divergence. It preserves the entire
+stack #1–#20, #23, #25, #26, #28, #29 and #31 without rewriting history.
+Parallel #24 contributes the typography variables and CSS adaptations;
+its branch-specific CI workflow is superseded by the main build check.
+IBM Plex is preferred when installed locally; fallback fonts remain usable.
+Third-party Google Fonts requests are intentionally omitted; bundled font
+assets remain a separate visual refinement. Parallel #21 Hermes is deferred.
+No historical PR is closed or merged automatically.
+The gate now additionally requires the full main-target build. Set the
+protected AUTONOMOUS_RELEASE_PR variable to the consolidated PR number.
+The legacy demo, static docs/seed exposure, existing UI gaps, OAuth MCP,
+reviewed import and real staging remain explicit review items. CI is not
+independent review or authorization for release.

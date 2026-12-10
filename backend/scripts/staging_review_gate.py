@@ -21,7 +21,7 @@ def api(path):
 def verify(sha, pull, checks, reviews):
     if not re.fullmatch(r"[0-9a-f]{40}", sha) or pull["head"]["sha"] != sha:
         raise SystemExit("Candidate is not the reviewed PR head")
-    required = {"test", "typecheck", "pyodide-dry-run"}
+    required = {"build", "test", "typecheck", "pyodide-dry-run"}
     for name in required:
         matching = [c for c in checks if c["name"] == name and c["head_sha"] == sha]
         if not matching or any(c["status"] != "completed" or c["conclusion"] != "success" for c in matching):
