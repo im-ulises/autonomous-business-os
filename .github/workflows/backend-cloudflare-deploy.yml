@@ -1,0 +1,110 @@
+name: Deploy Python Workers to staging (manual and gated)
+on:
+  workflow_dispatch:
+    inputs:
+      reviewed_sha:
+        description: "Exact independently reviewed commit SHA"
+        required: true
+        type: string
+permissions:
+  contents: read
+  pull-requests: read
+  checks: read
+concurrency:
+  group: autonomous-os-python-api-staging
+  cancel-in-progress: false
+jobs:
+  staging:
+    runs-on: ubuntu-latest
+    environment: staging
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      JWT_ISSUER: ${{ secrets.AUTONOMOUS_JWT_ISSUER }}
+      JWT_AUDIENCE: ${{ secrets.AUTONOMOUS_JWT_AUDIENCE }}
+      JWT_JWKS_URL: ${{ secrets.AUTONOMOUS_JWT_JWKS_URL }}
+      CORS_ORIGINS: ${{ vars.AUTONOMOUS_CORS_ORIGINS }}
+      DB_EXPECTED_LOGIN: ${{ vars.AUTONOMOUS_DB_EXPECTED_LOGIN }}
+      HYPERDRIVE_ID: ${{ vars.AUTONOMOUS_HYPERDRIVE_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - name: Require reviewed SHA and green checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+          RELEASE_PR: ${{ vars.AUTONOMOUS_RELEASE_PR || '31' }}
+        run: python3 scripts/staging_review_gate.py
+      - name: Require all real staging provisioning before release
+        shell: bash
+        run: |
+          set -euo pipefail
+          for key in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID JWT_ISSUER JWT_AUDIENCE JWT_JWKS_URL DB_EXPECTED_LOGIN HYPERDRIVE_ID CORS_ORIGINS; do
+            if [[ -z "${!key:-}" ]]; then
+              echo "::error::Missing required staging configuration $key"
+              exit 1
+            fi
+          done
+          [[ "$DB_EXPECTED_LOGIN" == "autonomous_os_login" ]] || exit 1
+          [[ "$JWT_AUDIENCE" == "authenticated" ]] || exit 1
+          python3 - <<'PY'
+          import os
+          from urllib.parse import urlsplit
+          issuer=os.environ["JWT_ISSUER"].rstrip("/")
+          u=urlsplit(issuer)
+          assert u.scheme=="https" and u.hostname and not u.username and not u.password
+          assert os.environ["JWT_JWKS_URL"]==issuer+"/.well-known/jwks.json"
+          for origin in os.environ["CORS_ORIGINS"].split(","):
+              u=urlsplit(origin.strip())
+              assert u.scheme=="https" and u.hostname and not u.username and not u.password
+              assert not u.path and not u.query and not u.fragment and "*" not in origin
+          PY
+      - name: Require Hyperdrive query cache disabled for tenant RLS
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/hyperdrive/configs/${HYPERDRIVE_ID}" \
+            > /tmp/autonomous-hyperdrive.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          cfg = json.loads(Path("/tmp/autonomous-hyperdrive.json").read_text())
+          assert cfg.get("success") is True, "Hyperdrive config lookup failed"
+          assert cfg["result"]["caching"]["disabled"] is True, (
+              "Hyperdrive query cache MUST be disabled: RLS depends on "
+              "transaction-local subject and workspace settings"
+          )
+          print("Confirmed: Hyperdrive query cache disabled")
+          PY
+      - name: Prepare staging Hyperdrive binding
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          config=json.loads(Path("wrangler.python.staging.jsonc").read_text())
+          config["hyperdrive"]=[{"binding":"HYPERDRIVE","id":os.environ["HYPERDRIVE_ID"]}]
+          Path("wrangler.jsonc").write_text(json.dumps(config,indent=2)+"\n")
+          PY
+      - name: Deploy Python Worker (no Containers)
+        run: uv run --python 3.13 pywrangler deploy
+      - name: Install API secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          for key in JWT_ISSUER JWT_AUDIENCE JWT_JWKS_URL CORS_ORIGINS DB_EXPECTED_LOGIN; do
+            printf '%s' "${!key}" | npx --yes wrangler@4.164.0 secret put "$key"
+          done
+      - name: List staging deployment
+        run: npx --yes wrangler@4.164.0 deployments list

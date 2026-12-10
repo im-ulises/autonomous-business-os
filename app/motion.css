@@ -1,0 +1,189 @@
+/*
+ * Business OS / quiet motion
+ *
+ * Previous version stacked page-wide blur, translate, scaling, card
+ * entrance stagger, and shared-element resizing. Combined, they felt heavy.
+ *
+ * New direction:
+ * - The app chrome never moves.
+ * - Pages crossfade only, in 100–145ms; no spatial morph.
+ * - Modal entrance uses 3px of translation, with no scale or backdrop blur.
+ * - Cards stay grounded; hover communicates via border/surface, not lifting.
+ * - Disclosures expand their *content* height without moving the card itself.
+ * - Fully respects reduced-motion and browsers lacking View Transitions.
+ */
+:root {
+  --abo-fast: 120ms;
+  --abo-standard: 160ms;
+  --abo-ease: cubic-bezier(.2, .7, .25, 1);
+}
+
+/* Freeze viewport snapshots; fade only the actual content region. */
+@supports (view-transition-name: abo-content) {
+  .sana-shell .simple-content { view-transition-name: abo-content; }
+}
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+}
+::view-transition-group(abo-content) {
+  animation-duration: 0s;
+}
+::view-transition-old(abo-content) {
+  animation: abo-page-out 95ms ease-out both;
+}
+::view-transition-new(abo-content) {
+  animation: abo-page-in 145ms ease-out both;
+}
+@keyframes abo-page-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@keyframes abo-page-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* Selection feedback without changes in geometry. */
+.sana-shell .simple-nav button,
+.sana-shell .sana-side-spaces > button,
+.sana-shell .company-tabs button,
+.sana-shell .pm-view-options button,
+.sana-shell .tab-switch-simple button,
+.sana-shell .company-switch,
+.sana-shell .sana-theme-toggle {
+  transition: background-color var(--abo-fast) ease,
+              border-color var(--abo-fast) ease,
+              color var(--abo-fast) ease;
+}
+
+/* Remove lift, zoom and sequential card appearances. */
+.sana-shell .sana-company-bento,
+.sana-shell .sana-suggestion,
+.sana-shell .sana-postit,
+.sana-shell .pm-board-card,
+.sana-shell .pm-directory-client,
+.sana-shell .sana-activity-row,
+.sana-shell .stack-item,
+.sana-shell .pm-project-page,
+.sana-shell .pm-kanban,
+.sana-shell .pm-list,
+.sana-shell .pm-clients,
+.sana-shell .docs-layout-simple,
+.sana-shell .company-overview-strip {
+  animation: none;
+  animation-delay: 0ms;
+  will-change: auto;
+  transition: background-color var(--abo-fast) ease,
+              border-color var(--abo-fast) ease,
+              box-shadow var(--abo-fast) ease;
+}
+@media (hover:hover) and (pointer:fine) {
+  .sana-shell .sana-company-bento:hover,
+  .sana-shell .sana-suggestion:hover,
+  .sana-shell .sana-postit:hover,
+  .sana-shell .pm-board-card:hover,
+  .sana-shell .pm-directory-client:hover,
+  .sana-shell .stack-item:hover {
+    transform: none;
+    box-shadow: 0 3px 12px rgba(22,19,29,.07);
+  }
+  .sana-shell .sana-company-bento:hover { border-color:#dedce3; }
+}
+
+/* The arrow can signal click; the card container stays still. */
+.sana-shell .sana-bento-up {
+  transition: opacity var(--abo-fast) ease;
+  transform:none;
+}
+.sana-shell .sana-bento-identity:hover .sana-bento-up {
+  transform:none;
+  opacity:1;
+}
+.sana-shell .primary-btn,
+.sana-shell .secondary-btn,
+.sana-shell .pm-brand-open,
+.sana-shell .pm-outline-action,
+.sana-shell .bs-add,
+.sana-shell .bs-export,
+.sana-shell .bs-save {
+  transition: background-color var(--abo-fast) ease,
+              color var(--abo-fast) ease,
+              border-color var(--abo-fast) ease;
+}
+.sana-shell .primary-btn:active,
+.sana-shell .secondary-btn:active,
+.sana-shell .pm-new-project:active,
+.sana-shell .sana-postit-continue:active,
+.sana-shell .bs-save:active {
+  transform:none;
+}
+
+/* Only the disclosed section grows; keep the note card anchored. */
+.sana-shell .sana-postit-expand-region {
+  display:grid;
+  grid-template-rows:0fr;
+  min-height:0;
+  opacity:0;
+  pointer-events:none;
+  transition:grid-template-rows 175ms var(--abo-ease),
+             opacity 115ms ease-out;
+}
+.sana-shell .sana-postit-expand-region.is-open {
+  grid-template-rows:1fr;
+  opacity:1;
+  pointer-events:auto;
+}
+.sana-shell .sana-postit-expand-region > .sana-postit-details {
+  min-height:0;
+  overflow:hidden;
+  margin-top:0;
+  padding-top:0;
+  transition:padding-top 175ms var(--abo-ease);
+}
+.sana-shell .sana-postit-expand-region.is-open > .sana-postit-details {
+  padding-top:12px;
+}
+
+/* Dialog entrance: almost instant, no scaling. */
+.sana-shell .overlay-panel,
+.sana-shell .pm-dialog-overlay,
+.sana-shell .bs-backdrop {
+  animation:abo-backdrop 130ms ease-out both;
+}
+.sana-shell .search-panel,
+.sana-shell .modal-card-simple,
+.sana-shell .pm-dialog,
+.sana-shell .bs-dialog {
+  animation:abo-dialog 155ms var(--abo-ease) both;
+  transform-origin:center;
+}
+@keyframes abo-backdrop {
+  from { opacity:0; }
+  to { opacity:1; }
+}
+@keyframes abo-dialog {
+  from { opacity:0; transform:translateY(3px); }
+  to { opacity:1; transform:translateY(0); }
+}
+
+/* Readable focus rings: communicate state, without movement. */
+.sana-shell button:focus-visible,
+.sana-shell a:focus-visible {
+  outline:2px solid #8675b7;
+  outline-offset:2px;
+}
+
+@media(prefers-reduced-motion:reduce) {
+  ::view-transition-old(root),
+  ::view-transition-new(root),
+  ::view-transition-old(abo-content),
+  ::view-transition-new(abo-content) {
+    animation:none!important;
+  }
+  .sana-shell,.sana-shell *, .sana-shell *::before,.sana-shell *::after {
+    animation:none!important;
+    transition:none!important;
+    scroll-behavior:auto!important;
+  }
+}
