@@ -112,3 +112,20 @@ shared access, no company access, denial after grant revocation in the same
 MCP session, and rejected write replay. Only disposable CI database and
 synthetic keys are used. Real OAuth issuance, gateway hosting, auth grant
 revocation and actual ChatGPT connectivity are not validated by this test.
+
+## Verified local baseline and OAuth grant revocation
+
+Commit 17bc0f4 passed both backend checks, 127 tests, including the actual
+SDK client -> signed assertion -> FastAPI -> disposable PostgreSQL integration
+with two synthetic users and revocation of a project share. The real issuer
+is still not provisioned. The new app/mcp_introspection.py implements the
+resource-server side of RFC 7662: authenticated HTTPS introspection at a
+configured issuer-host endpoint, matching the signed JWT's claims, without
+caching active grants. The composed factory checks activity during token
+verification and again before delegation. Failures deny access; bounded
+response size/time, no redirects or environment proxy. The issuer must
+support this stricter metadata contract, and the dedicated introspection
+credential must be kept private. No service currently issues or revokes
+real grants. Short in-flight API assertions remain valid until expiration;
+real issuer, rate limits, audit and staging client validation are required.
+Reference: https://www.rfc-editor.org/info/rfc7662/.
