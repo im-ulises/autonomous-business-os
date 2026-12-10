@@ -87,10 +87,40 @@ def readyz(db: Session = Depends(get_health_db)):
             SELECT count(*) FROM pg_class c
             JOIN pg_namespace n ON n.oid = c.relnamespace
             WHERE n.nspname='public'
-              AND c.relname IN ('evo_workspaces','evo_software_roadmaps','evo_company_memberships','evo_project_memberships')
-              AND c.relrowsecurity AND c.relforcerowsecurity
+              AND c.relname IN (
+                'evo_workspaces','evo_memberships','evo_companies','evo_clients',
+                'evo_projects','evo_tasks','evo_missions','evo_audit_events',
+                'evo_departments','evo_brand_sheets','evo_proposals','evo_documents',
+                'evo_deliverables','evo_software_roadmaps','evo_company_memberships',
+                'evo_project_details','evo_software_products','evo_software_phases',
+                'evo_software_milestones','evo_software_acceptances','evo_department_lessons',
+                'evo_proposal_templates','evo_proposal_line_items','evo_proposal_approval_snapshots',
+                'evo_legacy_import_ids','evo_project_memberships')
+              AND c.relkind='r' AND c.relrowsecurity AND c.relforcerowsecurity
         """))
-        if tables != 4:
+        columns = db.scalar(text("""
+            SELECT count(*) FROM information_schema.columns
+            WHERE table_schema='public' AND (
+              (table_name='evo_tasks' AND column_name IN ('assignee_subject','priority','archived_at'))
+              OR (table_name='evo_projects' AND column_name='archived_at'))
+        """))
+        guards = db.scalar(text("""
+            SELECT count(*) FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
+            JOIN pg_namespace n ON n.oid=c.relnamespace
+            WHERE n.nspname='public' AND NOT t.tgisinternal AND t.tgenabled IN ('O','A')
+              AND (c.relname,t.tgname) IN (
+                ('evo_projects','evo_guard_project_relationship'),
+                ('evo_tasks','evo_guard_task_relationship'),
+                ('evo_tasks','evo_validate_task_assignment'),
+                ('evo_projects','evo_validate_project_archive'),
+                ('evo_tasks','evo_validate_task_archive'),
+                ('evo_department_lessons','evo_validate_lesson_review'),
+                ('evo_proposals','evo_guard_quote'),
+                ('evo_proposal_line_items','evo_guard_quote_line'),
+                ('evo_proposal_approval_snapshots','evo_guard_quote_snapshot'),
+                ('evo_proposals','evo_require_quote_snapshot'))
+        """))
+        if tables != 26 or columns != 4 or guards != 10:
             raise RuntimeError("Required migrations or FORCE RLS missing")
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Database schema or RLS is not ready") from exc

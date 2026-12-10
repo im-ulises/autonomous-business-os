@@ -185,6 +185,7 @@ class ApproveQuoteIn(EvidenceIn):
 
 
 def software_company(db: Session, wid: UUID, software_id: UUID, actor: Principal, write=False):
+    authorize(db, wid, actor, write=write)
     row = db.scalar(
         select(SoftwareProduct).join(Company, SoftwareProduct.company_id == Company.id)
         .where(SoftwareProduct.id == software_id, Company.workspace_id == wid)
@@ -391,6 +392,7 @@ def review_milestone(workspace_id: UUID, milestone_id: UUID, data: SoftwareRevie
 
 
 def department_for(db: Session, workspace_id: UUID, did: UUID, actor: Principal, write=False):
+    authorize(db, workspace_id, actor, write=write)
     row = db.scalar(
         select(Department).join(Company,Department.company_id==Company.id)
         .where(Department.id==did, Company.workspace_id==workspace_id)

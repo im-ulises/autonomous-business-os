@@ -537,3 +537,62 @@ def test_project_share_cannot_reparent_project_task_or_change_client_link():
         with db.transaction():
             context(owner)
             assert db.execute("UPDATE evo_projects SET client_id=NULL WHERE id=%s RETURNING client_id",(pid,)).fetchone()==(None,)
+
+
+@pytest.mark.skipif(not os.getenv("MIGRATION_TEST_DATABASE_URL"), reason="Requires disposable PostgreSQL")
+def test_http_operations_under_real_rls_context():
+    from fastapi.testclient import TestClient
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.orm import Session
+    from app.main import app
+    from app.db import get_db, get_health_db
+    from app.security import Principal, get_principal
+    url=os.environ["MIGRATION_TEST_DATABASE_URL"]
+    wid,other,cid,pid=(uuid4() for _ in range(4))
+    owner,editor,outsider=(str(uuid4()) for _ in range(3))
+    with psycopg.connect(url,autocommit=True) as db:
+        db.execute("INSERT INTO evo_workspaces(id,name) VALUES (%s,'HTTP A'),(%s,'HTTP B')",(wid,other))
+        db.execute("INSERT INTO evo_memberships(workspace_id,subject,role) VALUES (%s,%s,'owner'),(%s,%s,'editor'),(%s,%s,'owner')",(wid,owner,wid,editor,other,outsider))
+        db.execute("INSERT INTO evo_companies(id,workspace_id,name) VALUES (%s,%s,'A')",(cid,wid))
+        db.execute("INSERT INTO evo_projects(id,company_id,name) VALUES (%s,%s,'Project')",(pid,cid))
+        db.execute("INSERT INTO evo_project_memberships(project_id,subject,role,granted_by) VALUES (%s,%s,'editor',%s)",(pid,editor,owner))
+    engine=create_engine(url.replace("postgresql://","postgresql+psycopg://",1),connect_args={"prepare_threshold":None})
+    subject=owner
+    def scoped_db():
+        with Session(engine,expire_on_commit=False,autoflush=False) as db:
+            db.execute(text("SET LOCAL ROLE autonomous_os_api"))
+            db.execute(text("SELECT set_config('app.subject',:subject,true)"),{"subject":subject})
+            try:
+                yield db
+            finally:
+                db.rollback()
+    app.dependency_overrides[get_db]=scoped_db
+    app.dependency_overrides[get_health_db]=scoped_db
+    app.dependency_overrides[get_principal]=lambda:Principal(subject=subject)
+    try:
+        with TestClient(app) as client:
+            base=f"/v1/workspaces/{wid}"
+            assert client.get("/readyz").status_code==200
+            d=client.post(base+"/departments",json={"company_id":str(cid),"name":"Marketing","data":{}})
+            assert d.status_code==201,d.text
+            lessons=base+"/departments/"+d.json()["id"]+"/lessons"
+            l=client.post(lessons,json={"category":"insight","title":"Lesson"})
+            assert l.status_code==201,l.text
+            assert len(client.get(lessons).json())==1
+            q=client.post(base+"/quotes",json={"company_id":str(cid),"quote_number":"RLS-1","title":"Quote","items":[{"description":"Design","quantity":"2","unit_price":"100"}]})
+            assert q.status_code==201,q.text
+            approved=client.post(base+"/quotes/"+q.json()["id"]+"/approve",json={"revision":1,"evidence_url":"https://example.com/evidence","summary":"Reviewed"})
+            assert approved.status_code==201,approved.text
+            task=client.post(base+"/tasks",json={"project_id":str(pid),"title":"Assigned","assignee_subject":editor})
+            assert task.status_code==201,task.text
+            subject=editor
+            mine=client.get(base+"/my-tasks")
+            assert mine.status_code==200,mine.text
+            assert [t["id"] for t in mine.json()]==[task.json()["id"]]
+            assert client.get(lessons).status_code in (403,404)
+            assert client.get(base+"/quotes",params={"company_id":str(cid)}).status_code in (403,404)
+            subject=outsider
+            assert client.get(base+"/my-tasks").status_code==403
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
