@@ -58,3 +58,10 @@
 .collab-task{align-items:flex-start}
 .collab-center{margin:8vh auto 0;padding:24px}
 }
+
+/* Shared project board on the authenticated home; no legacy shell state. */
+.live-project-board {min-width:0;background:#111821;border:1px solid #283342;border-radius:18px;padding:22px;}
+.live-project-board .pm-board-card[aria-pressed="true"],.live-project-board .pm-list-item[aria-pressed="true"]{outline:2px solid #9eb7d9;outline-offset:-2px;}
+.live-project-board .pm-board-card:active{cursor:pointer;}
+.live-project-board .pm-shell{color:#eff1f6;}
+@media(max-width:760px){.live-project-board{padding:14px;}}

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createClient, type Session } from "@supabase/supabase-js";
 import { createBoundTokenProvider, sameScope, type RequestScope } from "@/lib/session-guard";
+import { LiveProjectBoard } from "./LiveProjectBoard";
 import {
   AutonomousApiClient, type ApiCompany, type ApiProject, type ApiProjectMember,
   type ApiProjectDetails, type ApiProjectNotesPatch, type ApiProjectPatch, type ApiTaskPatch,
@@ -13,6 +14,7 @@ type Workspace = { id: string; name: string; role: "owner" | "editor" | "viewer"
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
 const SUPABASE_KEY = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || "";
 const API_URL = process.env.NEXT_PUBLIC_AUTONOMOUS_API_URL || "";
+const DEMO_ENABLED = process.env.NEXT_PUBLIC_AUTONOMOUS_DEMO_ENABLED === "true";
 
 export function CollaborationConsole() {
   const supabase = useMemo(
@@ -253,13 +255,19 @@ export function CollaborationConsole() {
     }, () => setSent(true));
   }
 
+  function selectProject(id: string) {
+    if (busy || loading || !visibleProjects.some(p => p.id === id) || selectedProjectId === id) return;
+    scope.current.project = id; taskRequest.current++;
+    setTasks([]); setAssignees([]); setShares([]); setProjectDetails(null); setTaskName(""); setSelectedProjectId(id);
+  }
+
   const configured = Boolean(supabase && api);
   if (!configured) return (
     <main className="collab-app"><div className="collab-center">
       <span className="collab-eyebrow">AUTONOMOUS OS · STAGING</span>
       <h1>El acceso multiusuario todavía no está conectado.</h1>
       <p>Faltan NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY y NEXT_PUBLIC_AUTONOMOUS_API_URL en el entorno de staging.</p>
-      <a href="/">Volver a la demo</a>
+      {DEMO_ENABLED && <a href="/demo">Abrir demo local (no sincronizada)</a>}
     </div></main>
   );
 
@@ -279,7 +287,7 @@ export function CollaborationConsole() {
       </form>
       {sent && <p role="status">Revisa tu correo para abrir el enlace de inicio de sesión.</p>}
       {error && <p role="alert" className="collab-error">{error}</p>}
-      <a href="/">Volver a la demo</a>
+      {DEMO_ENABLED && <a href="/demo">Abrir demo local (no sincronizada)</a>}
     </div></main>
   );
 
@@ -316,10 +324,7 @@ export function CollaborationConsole() {
           {loading && <p className="collab-muted">Sincronizando…</p>}
           {visibleProjects.map(p => (
             <button key={p.id} className={"collab-project" + (selectedProjectId === p.id ? " active" : "")}
-              disabled={busy || loading || selectedProjectId === p.id} onClick={() => {
-                scope.current.project = p.id; taskRequest.current++;
-                setTasks([]); setAssignees([]); setShares([]); setProjectDetails(null); setTaskName(""); setSelectedProjectId(p.id);
-              }}>
+              disabled={busy || loading || selectedProjectId === p.id} onClick={() => selectProject(p.id)}>
               <strong>{p.name}{p.archived_at ? " · Archivado" : ""}</strong><small>{companies.find(c => c.id === p.company_id)?.name || "Proyecto compartido"}</small>
             </button>
           ))}
@@ -340,9 +345,14 @@ export function CollaborationConsole() {
               <div className="collab-summary">
                 <div><span>Espacio</span><strong>{activeWorkspace?.name}</strong></div>
                 <div><span>Tu permiso</span><strong>{activeWorkspace?.role === "owner" ? "Administrador" : activeWorkspace?.role === "editor" ? "Editor" : "Lector"}</strong></div>
-                <div><span>Proyectos visibles</span><strong>{projects.length}</strong></div>
+                <div><span>Proyectos visibles</span><strong>{visibleProjects.length}</strong></div>
               </div>
               {error && <p role="alert" className="collab-error">{error}</p>}
+              <LiveProjectBoard key={subject + ":" + identityEpoch + ":" + workspaceId} projects={visibleProjects} companies={companies}
+                selectedId={selectedProjectId} disabled={busy || loading} onSelect={selectProject}/>
+              <div className="collab-panel">
+                <p>Espacio conectado a la API. Los módulos de documentos, clientes, software, cotizaciones, marca y agentes de la consola anterior todavía no están disponibles aquí.</p>
+              </div>
               <div className="collab-panel">
                 <div className="collab-section-title">Mis tareas pendientes <span>{myTasks.length}</span></div>
                 <button className="collab-ghost" disabled={busy || myTasksLoading} onClick={() => void refreshMine()}>Actualizar mis tareas</button>

@@ -1,5 +1,6 @@
-import { OperatingConsole } from "./components/OperatingConsole";
+import { CollaborationConsole } from "./components/CollaborationConsole";
 
+// Live entrypoint: never initialize the legacy demo/localStorage store here.
 export default function Home() {
-  return <OperatingConsole />;
+  return <CollaborationConsole />;
 }
