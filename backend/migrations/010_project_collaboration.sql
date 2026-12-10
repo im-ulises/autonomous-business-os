@@ -624,4 +624,99 @@ DROP TRIGGER IF EXISTS evo_validate_lesson_review ON public.evo_department_lesso
 CREATE TRIGGER evo_validate_lesson_review BEFORE INSERT OR UPDATE OR DELETE ON public.evo_department_lessons
   FOR EACH ROW EXECUTE FUNCTION autonomous_os_internal.validate_lesson_review();
 
+-- An approved commercial record and its lines cannot be rewritten.
+CREATE OR REPLACE FUNCTION autonomous_os_internal.guard_quote()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $quote$
+DECLARE wid uuid;
+BEGIN
+  IF TG_OP='INSERT' THEN
+    IF NEW.status='approved' THEN
+      RAISE EXCEPTION 'Quote must start unapproved' USING ERRCODE='42501';
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF OLD.status='approved' THEN
+    RAISE EXCEPTION 'Approved quote is immutable' USING ERRCODE='42501';
+  END IF;
+  IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+  IF NEW.company_id IS DISTINCT FROM OLD.company_id THEN
+    RAISE EXCEPTION 'Quote company is immutable' USING ERRCODE='42501';
+  END IF;
+  IF NEW.status='approved' THEN
+    SELECT workspace_id INTO wid FROM public.evo_companies WHERE id=NEW.company_id;
+    IF NOT coalesce(autonomous_os_internal.can_manage_workspace(wid),false)
+      OR OLD.status <> 'draft' OR NEW.revision <> OLD.revision+1
+      OR (to_jsonb(NEW)-'status'-'revision'-'updated_at') IS DISTINCT FROM
+         (to_jsonb(OLD)-'status'-'revision'-'updated_at') THEN
+      RAISE EXCEPTION 'Invalid approval transition' USING ERRCODE='42501';
+    END IF;
+    IF NOT EXISTS(SELECT 1 FROM public.evo_proposal_line_items WHERE proposal_id=NEW.id) THEN
+      RAISE EXCEPTION 'Approval requires line items' USING ERRCODE='23514';
+    END IF;
+  END IF;
+  RETURN NEW;
+END $quote$;
+
+CREATE OR REPLACE FUNCTION autonomous_os_internal.guard_quote_line()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $line$
+DECLARE pid uuid; quote_status text;
+BEGIN
+  IF TG_OP='UPDATE' AND NEW.proposal_id IS DISTINCT FROM OLD.proposal_id THEN
+    RAISE EXCEPTION 'Line cannot move between quotes' USING ERRCODE='42501';
+  END IF;
+  IF TG_OP='DELETE' THEN pid:=OLD.proposal_id; ELSE pid:=NEW.proposal_id; END IF;
+  SELECT status INTO quote_status FROM public.evo_proposals WHERE id=pid FOR UPDATE;
+  IF quote_status='approved' THEN
+    RAISE EXCEPTION 'Approved quote lines are immutable' USING ERRCODE='42501';
+  END IF;
+  IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+  RETURN NEW;
+END $line$;
+
+CREATE OR REPLACE FUNCTION autonomous_os_internal.guard_quote_snapshot()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $snapshot$
+DECLARE q public.evo_proposals%ROWTYPE; wid uuid;
+BEGIN
+  SELECT * INTO q FROM public.evo_proposals WHERE id=NEW.proposal_id FOR UPDATE;
+  SELECT workspace_id INTO wid FROM public.evo_companies WHERE id=q.company_id;
+  IF NOT coalesce(autonomous_os_internal.can_manage_workspace(wid),false)
+    OR NEW.approved_by IS DISTINCT FROM current_setting('app.subject',true)
+    OR q.status IS DISTINCT FROM 'approved' OR NEW.revision IS DISTINCT FROM q.revision-1
+    OR NEW.snapshot->>'quote_id' IS DISTINCT FROM q.id::text
+    OR NEW.snapshot->>'revision' IS DISTINCT FROM NEW.revision::text
+    OR NOT coalesce(NEW.snapshot->>'evidence_url' ~ '^https://[^[:space:]]+$',false)
+    OR NOT coalesce(length(btrim(NEW.snapshot->>'summary'))>0,false)
+    OR jsonb_typeof(NEW.snapshot->'quote') IS DISTINCT FROM 'object'
+    OR jsonb_typeof(NEW.snapshot->'items') IS DISTINCT FROM 'array' THEN
+    RAISE EXCEPTION 'Invalid approval snapshot provenance' USING ERRCODE='42501';
+  END IF;
+  RETURN NEW;
+END $snapshot$;
+
+CREATE OR REPLACE FUNCTION autonomous_os_internal.require_quote_snapshot()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $required$
+BEGIN
+  IF NOT EXISTS(SELECT 1 FROM public.evo_proposal_approval_snapshots s
+    WHERE s.proposal_id=NEW.id AND s.revision=NEW.revision-1) THEN
+    RAISE EXCEPTION 'Approved quote requires snapshot in same transaction' USING ERRCODE='23514';
+  END IF;
+  RETURN NULL;
+END $required$;
+
+REVOKE ALL ON FUNCTION autonomous_os_internal.guard_quote(), autonomous_os_internal.guard_quote_line(),
+  autonomous_os_internal.guard_quote_snapshot(), autonomous_os_internal.require_quote_snapshot() FROM PUBLIC;
+DROP TRIGGER IF EXISTS evo_guard_quote ON public.evo_proposals;
+CREATE TRIGGER evo_guard_quote BEFORE INSERT OR UPDATE OR DELETE ON public.evo_proposals
+  FOR EACH ROW EXECUTE FUNCTION autonomous_os_internal.guard_quote();
+DROP TRIGGER IF EXISTS evo_guard_quote_line ON public.evo_proposal_line_items;
+CREATE TRIGGER evo_guard_quote_line BEFORE INSERT OR UPDATE OR DELETE ON public.evo_proposal_line_items
+  FOR EACH ROW EXECUTE FUNCTION autonomous_os_internal.guard_quote_line();
+DROP TRIGGER IF EXISTS evo_guard_quote_snapshot ON public.evo_proposal_approval_snapshots;
+CREATE TRIGGER evo_guard_quote_snapshot BEFORE INSERT ON public.evo_proposal_approval_snapshots
+  FOR EACH ROW EXECUTE FUNCTION autonomous_os_internal.guard_quote_snapshot();
+DROP TRIGGER IF EXISTS evo_require_quote_snapshot ON public.evo_proposals;
+CREATE CONSTRAINT TRIGGER evo_require_quote_snapshot AFTER UPDATE ON public.evo_proposals
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.status='approved')
+  EXECUTE FUNCTION autonomous_os_internal.require_quote_snapshot();
+
 COMMIT;

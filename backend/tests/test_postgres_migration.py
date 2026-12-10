@@ -438,3 +438,53 @@ def test_lesson_review_provenance_and_immutability():
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 with db.transaction():
                     db.execute("DELETE FROM evo_department_lessons WHERE id=%s",(lid,))
+
+
+@pytest.mark.skipif(not os.getenv("MIGRATION_TEST_DATABASE_URL"), reason="Requires disposable PostgreSQL")
+def test_approved_quote_and_lines_are_immutable_and_require_owner_snapshot():
+    from psycopg.types.json import Jsonb
+    wid,cid,qid,lid=(uuid4() for _ in range(4))
+    owner,editor=(str(uuid4()) for _ in range(2))
+    with psycopg.connect(os.environ["MIGRATION_TEST_DATABASE_URL"],autocommit=True) as db:
+        db.execute("INSERT INTO evo_workspaces(id,name) VALUES (%s,'Quote ACL')",(wid,))
+        db.execute("INSERT INTO evo_memberships(workspace_id,subject,role) VALUES (%s,%s,'owner'),(%s,%s,'editor')",(wid,owner,wid,editor))
+        db.execute("INSERT INTO evo_companies(id,workspace_id,name) VALUES (%s,%s,'Company')",(cid,wid))
+        db.execute("INSERT INTO evo_company_memberships(company_id,subject,role) VALUES (%s,%s,'editor')",(cid,editor))
+        db.execute("INSERT INTO evo_proposals(id,company_id,title) VALUES (%s,%s,'Quote')",(qid,cid))
+        db.execute("INSERT INTO evo_proposal_line_items(id,proposal_id,description,quantity,unit_price) VALUES (%s,%s,'Design',2,100)",(lid,qid))
+        def context(subject):
+            db.execute("SET LOCAL ROLE autonomous_os_api")
+            db.execute("SELECT set_config('app.subject',%s,true)",(subject,))
+            db.execute("SELECT set_config('app.authorized_workspace',%s,true)",(str(wid),))
+        def approve():
+            db.execute("UPDATE evo_proposals SET status='approved',revision=2 WHERE id=%s",(qid,))
+        with db.transaction():
+            context(editor)
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                with db.transaction():
+                    approve()
+        with pytest.raises(psycopg.errors.CheckViolation):
+            with db.transaction():
+                context(owner)
+                approve()
+        with db.transaction():
+            context(owner)
+            approve()
+            snapshot=Jsonb({"quote_id":str(qid),"revision":1,"evidence_url":"https://example.com/review","summary":"Reviewed","quote":{"title":"Quote"},"items":[{"description":"Design","quantity":"2","unit_price":"100"}]})
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                with db.transaction():
+                    db.execute("INSERT INTO evo_proposal_approval_snapshots(id,proposal_id,revision,approved_by,snapshot) VALUES (%s,%s,1,%s,%s)",(uuid4(),qid,editor,snapshot))
+            db.execute("INSERT INTO evo_proposal_approval_snapshots(id,proposal_id,revision,approved_by,snapshot) VALUES (%s,%s,1,%s,%s)",(uuid4(),qid,owner,snapshot))
+        for subject in (owner,editor):
+            with db.transaction():
+                context(subject)
+                for statement,params in [
+                    ("UPDATE evo_proposals SET title='Changed' WHERE id=%s",(qid,)),
+                    ("UPDATE evo_proposal_line_items SET unit_price=1 WHERE id=%s",(lid,)),
+                    ("DELETE FROM evo_proposal_line_items WHERE id=%s",(lid,)),
+                    ("INSERT INTO evo_proposal_line_items(id,proposal_id,description,quantity,unit_price) VALUES (%s,%s,'Extra',1,1)",(uuid4(),qid)),
+                ]:
+                    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                        with db.transaction():
+                            db.execute(statement,params)
+                assert db.execute("SELECT unit_price FROM evo_proposal_line_items WHERE id=%s",(lid,)).fetchone()[0]==100
