@@ -547,4 +547,36 @@ BEGIN
   END IF;
 END $task_priority$;
 
+-- Reversible archive state is distinct from completion and from ACL.
+ALTER TABLE public.evo_projects ADD COLUMN IF NOT EXISTS archived_at timestamptz;
+ALTER TABLE public.evo_tasks ADD COLUMN IF NOT EXISTS archived_at timestamptz;
+
+CREATE OR REPLACE FUNCTION autonomous_os_internal.validate_archive_change()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $archive$
+DECLARE wid uuid;
+BEGIN
+  IF TG_OP='INSERT' THEN
+    IF NEW.archived_at IS NULL THEN RETURN NEW; END IF;
+  ELSE
+    IF NEW.archived_at IS NOT DISTINCT FROM OLD.archived_at THEN RETURN NEW; END IF;
+  END IF;
+  IF TG_TABLE_NAME='evo_projects' THEN
+    SELECT c.workspace_id INTO wid FROM public.evo_companies c WHERE c.id=NEW.company_id;
+  ELSE
+    SELECT c.workspace_id INTO wid FROM public.evo_projects p
+      JOIN public.evo_companies c ON c.id=p.company_id WHERE p.id=NEW.project_id;
+  END IF;
+  IF NOT coalesce(autonomous_os_internal.can_manage_workspace(wid),false) THEN
+    RAISE EXCEPTION 'Only workspace owner may archive or restore' USING ERRCODE='42501';
+  END IF;
+  RETURN NEW;
+END $archive$;
+REVOKE ALL ON FUNCTION autonomous_os_internal.validate_archive_change() FROM PUBLIC;
+DROP TRIGGER IF EXISTS evo_validate_project_archive ON public.evo_projects;
+CREATE TRIGGER evo_validate_project_archive BEFORE INSERT OR UPDATE OF archived_at ON public.evo_projects
+  FOR EACH ROW EXECUTE FUNCTION autonomous_os_internal.validate_archive_change();
+DROP TRIGGER IF EXISTS evo_validate_task_archive ON public.evo_tasks;
+CREATE TRIGGER evo_validate_task_archive BEFORE INSERT OR UPDATE OF archived_at ON public.evo_tasks
+  FOR EACH ROW EXECUTE FUNCTION autonomous_os_internal.validate_archive_change();
+
 COMMIT;

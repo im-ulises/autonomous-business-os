@@ -66,6 +66,10 @@ class ClientOut(Out):
     created_at: datetime
 
 
+class ArchiveIn(BaseModel):
+    archived: bool
+
+
 class ProjectIn(BaseModel):
     company_id: UUID
     client_id: UUID | None = None
@@ -94,6 +98,7 @@ class ProjectOut(Out):
     stage: Stage
     priority: Priority
     due_date: date | None
+    archived_at: datetime | None
     created_at: datetime
     updated_at: datetime
 
@@ -122,6 +127,7 @@ class TaskOut(Out):
     priority: Priority
     due_date: date | None
     assignee_subject: str | None
+    archived_at: datetime | None
     created_at: datetime
     updated_at: datetime
 

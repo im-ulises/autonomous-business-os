@@ -244,3 +244,46 @@ def test_my_tasks_only_open_assigned_and_currently_writable_in_priority_order():
         assert client.get(base + "/my-tasks").json() == []
     finally:
         cleanup(engine)
+
+
+def test_archive_is_reversible_owner_only_and_excluded_from_personal_backlog():
+    client, wid, _, engine = make_client()
+    editor = str(uuid4())
+    base = f"/v1/workspaces/{wid}"
+    try:
+        company = client.post(base + "/companies",json={"name":"Archive test"}).json()
+        project = client.post(base + "/projects",json={"company_id":company["id"],"name":"Work"}).json()
+        purl = base + "/projects/" + project["id"]
+        assert client.post(base + "/members",json={"subject":editor,"role":"editor"}).status_code == 201
+        assert client.post(purl + "/members",json={"subject":editor,"role":"editor"}).status_code == 201
+        task = client.post(base + "/tasks",json={"project_id":project["id"],"title":"Keep me","assignee_subject":editor}).json()
+        turl = base + "/tasks/" + task["id"]
+        sign_in(editor)
+        assert client.put(purl + "/archive",json={"archived":True}).status_code == 403
+        assert client.put(turl + "/archive",json={"archived":True}).status_code == 403
+        assert len(client.get(base + "/my-tasks").json()) == 1
+        sign_in("owner")
+        archived = client.put(turl + "/archive",json={"archived":True})
+        assert archived.status_code == 200, archived.text
+        stamp = archived.json()["archived_at"]
+        assert stamp
+        assert client.put(turl + "/archive",json={"archived":True}).json()["archived_at"] == stamp
+        assert client.get(base + "/tasks",params={"project_id":project["id"]}).json() == []
+        assert client.get(base + "/tasks",params={"project_id":project["id"],"include_archived":True}).json()[0]["id"] == task["id"]
+        sign_in(editor)
+        assert client.get(base + "/my-tasks").json() == []
+        sign_in("owner")
+        assert client.put(turl + "/archive",json={"archived":False}).json()["archived_at"] is None
+        assert client.put(purl + "/archive",json={"archived":True}).json()["archived_at"]
+        assert client.get(base + "/projects",params={"company_id":company["id"]}).json() == []
+        assert client.get(base + "/projects",params={"company_id":company["id"],"include_archived":True}).json()[0]["id"] == project["id"]
+        sign_in(editor)
+        assert client.get(base + "/shared-projects").json() == []
+        assert client.get(base + "/shared-projects?include_archived=true").json()[0]["id"] == project["id"]
+        assert client.get(base + "/my-tasks").json() == []
+        sign_in("owner")
+        assert client.put(purl + "/archive",json={"archived":False}).json()["archived_at"] is None
+        sign_in(editor)
+        assert client.get(base + "/my-tasks").json()[0]["id"] == task["id"]
+    finally:
+        cleanup(engine)

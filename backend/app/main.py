@@ -2,6 +2,7 @@
 import os
 import asyncio
 from uuid import UUID
+from datetime import datetime, timezone
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -11,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.db import get_db, get_health_db
 from app.models import AuditEvent, Client, Company, CompanyMembership, Membership, Mission, Project, ProjectMembership, Task, Workspace
 from app.schemas import (
-    AuditOut, ClientIn, ClientOut, CompanyIn, CompanyOut, MissionIn, MissionOut,
+    ArchiveIn, AuditOut, ClientIn, ClientOut, CompanyIn, CompanyOut, MissionIn, MissionOut,
     ProjectIn, ProjectOut, ProjectPatch, TaskIn, TaskOut, TaskPatch, MyTaskOut, WorkspaceOut, CompanyGrantIn, CompanyGrantOut,
     WorkspaceMemberIn, WorkspaceMemberOut, ProjectGrantIn, ProjectGrantOut,
 )
@@ -173,7 +174,7 @@ def create_client(workspace_id: UUID, payload: ClientIn, db: Session = Depends(g
 
 
 @app.get("/v1/workspaces/{workspace_id}/projects", response_model=list[ProjectOut])
-def projects(workspace_id: UUID, company_id: UUID, db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
+def projects(workspace_id: UUID, company_id: UUID, include_archived: bool = False, db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
     member = authorize(db, workspace_id, actor)
     # Project shares do not require access to the full company.
     # DB FORCE RLS enforces the same filter, including direct SQL calls.
@@ -189,6 +190,8 @@ def projects(workspace_id: UUID, company_id: UUID, db: Session = Depends(get_db)
         company = db.get(Company, company_id)
         if company is None or company.workspace_id != workspace_id:
             raise HTTPException(status_code=404, detail="Company not found in workspace")
+    if not include_archived:
+        query = query.where(Project.archived_at.is_(None))
     return db.scalars(query.order_by(Project.created_at.desc())).all()
 
 
@@ -224,6 +227,18 @@ def edit_project(workspace_id: UUID, project_id: UUID, payload: ProjectPatch, db
         setattr(project, key, value)
     audit(db, workspace_id, actor, "update", "project", project.id)
     db.commit()
+    return project
+
+
+@app.put("/v1/workspaces/{workspace_id}/projects/{project_id}/archive", response_model=ProjectOut)
+def archive_project(workspace_id: UUID, project_id: UUID, payload: ArchiveIn,
+                    db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
+    authorize(db, workspace_id, actor, owner=True)
+    project = project_for(db, workspace_id, project_id, actor, write=True)
+    if (project.archived_at is not None) != payload.archived:
+        project.archived_at = datetime.now(timezone.utc) if payload.archived else None
+        audit(db, workspace_id, actor, "archive" if payload.archived else "restore", "project", project.id)
+        db.commit()
     return project
 
 
@@ -271,7 +286,8 @@ def my_tasks(workspace_id: UUID, limit: int = Query(100, ge=1, le=100),
     if member.role not in ("owner", "editor"):
         return []
     query = select(Task, Project.name).join(Project, Project.id == Task.project_id).where(
-        Task.assignee_subject == actor.subject, Task.status != "done")
+        Task.assignee_subject == actor.subject, Task.status != "done",
+        Task.archived_at.is_(None), Project.archived_at.is_(None))
     if db.get_bind().dialect.name != "postgresql":
         query = query.join(Company, Company.id == Project.company_id).where(
             Company.workspace_id == workspace_id)
@@ -290,10 +306,13 @@ def my_tasks(workspace_id: UUID, limit: int = Query(100, ge=1, le=100),
 
 
 @app.get("/v1/workspaces/{workspace_id}/tasks", response_model=list[TaskOut])
-def tasks(workspace_id: UUID, project_id: UUID, db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
+def tasks(workspace_id: UUID, project_id: UUID, include_archived: bool = False, db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
     authorize(db, workspace_id, actor)
     project_for(db, workspace_id, project_id, actor)
-    return db.scalars(select(Task).where(Task.project_id == project_id).order_by(Task.created_at)).all()
+    query = select(Task).where(Task.project_id == project_id)
+    if not include_archived:
+        query = query.where(Task.archived_at.is_(None))
+    return db.scalars(query.order_by(Task.created_at)).all()
 
 
 @app.post("/v1/workspaces/{workspace_id}/tasks", response_model=TaskOut, status_code=201)
@@ -329,6 +348,18 @@ def edit_task(workspace_id: UUID, task_id: UUID, payload: TaskPatch, db: Session
         setattr(task, key, value)
     audit(db, workspace_id, actor, "update", "task", task.id)
     db.commit()
+    return task
+
+
+@app.put("/v1/workspaces/{workspace_id}/tasks/{task_id}/archive", response_model=TaskOut)
+def archive_task(workspace_id: UUID, task_id: UUID, payload: ArchiveIn,
+                 db: Session = Depends(get_db), actor: Principal = Depends(get_principal)):
+    authorize(db, workspace_id, actor, owner=True)
+    task = task_for(db, workspace_id, task_id, actor, write=True)
+    if (task.archived_at is not None) != payload.archived:
+        task.archived_at = datetime.now(timezone.utc) if payload.archived else None
+        audit(db, workspace_id, actor, "archive" if payload.archived else "restore", "task", task.id)
+        db.commit()
     return task
 
 
@@ -462,15 +493,15 @@ def remove_workspace_member(
 
 @app.get("/v1/workspaces/{workspace_id}/shared-projects", response_model=list[ProjectOut])
 def shared_projects(
-    workspace_id: UUID, db: Session = Depends(get_db),
+    workspace_id: UUID, include_archived: bool = False, db: Session = Depends(get_db),
     actor: Principal = Depends(get_principal),
 ):
     authorize(db, workspace_id, actor)
-    projects = db.scalars(
-        select(Project).join(ProjectMembership, ProjectMembership.project_id == Project.id)
-        .where(ProjectMembership.subject == actor.subject)
-        .order_by(Project.created_at.desc())
-    ).all()
+    query = select(Project).join(ProjectMembership, ProjectMembership.project_id == Project.id).where(
+        ProjectMembership.subject == actor.subject)
+    if not include_archived:
+        query = query.where(Project.archived_at.is_(None))
+    projects = db.scalars(query.order_by(Project.created_at.desc())).all()
     if db.get_bind().dialect.name != "postgresql":
         projects = [p for p in projects
                     if db.get(Company, p.company_id).workspace_id == workspace_id]

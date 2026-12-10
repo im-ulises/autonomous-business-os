@@ -74,6 +74,7 @@ class Project(Base):
     stage: Mapped[str] = mapped_column(String(20), default="planning", nullable=False)
     priority: Mapped[str] = mapped_column(String(20), default="normal", nullable=False)
     due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
 
@@ -101,6 +102,7 @@ class Task(Base):
     priority: Mapped[str] = mapped_column(String(20), default="normal", nullable=False)
     due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     assignee_subject: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
 

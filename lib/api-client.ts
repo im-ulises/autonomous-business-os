@@ -19,7 +19,7 @@ export type ApiClient = {
 };
 export type ApiProject = {
   id: string; company_id: string; name: string; description: string;
-  stage: Project["stage"]; created_at: string;
+  stage: Project["stage"]; created_at: string; archived_at: string | null;
   priority: "low" | "normal" | "high" | "critical";
   due_date?: string | null; client_id?: string | null; updated_at: string;
 };
@@ -28,6 +28,7 @@ export type ApiTask = {
   status: "todo" | "doing" | "blocked" | "done";
   priority: ApiProject["priority"];
   assignee_subject: string | null;
+  archived_at: string | null;
   due_date?: string | null; created_at: string; updated_at: string;
 };
 export type ApiMyTask = ApiTask & {project_name: string};
@@ -150,8 +151,8 @@ export class AutonomousApiClient {
   removeWorkspaceMember(workspaceId: string, subject: string) {
     return this.request<void>("v1/workspaces/" + encodeURIComponent(workspaceId) + "/members/" + encodeURIComponent(subject), "DELETE");
   }
-  listSharedProjects(workspaceId: string) {
-    return this.request<ApiProject[]>("v1/workspaces/" + encodeURIComponent(workspaceId) + "/shared-projects");
+  listSharedProjects(workspaceId: string, includeArchived = false) {
+    return this.request<ApiProject[]>("v1/workspaces/" + encodeURIComponent(workspaceId) + "/shared-projects?include_archived=" + includeArchived);
   }
   listProjectMembers(workspaceId: string, projectId: string) {
     return this.request<ApiProjectMember[]>("v1/workspaces/" + encodeURIComponent(workspaceId) +
@@ -193,6 +194,14 @@ export class AutonomousApiClient {
     return this.request<ApiProject>("v1/workspaces/" + encodeURIComponent(workspaceId) +
       "/projects/" + encodeURIComponent(projectId), "PATCH", patch);
   }
+  archiveProject(workspaceId: string, projectId: string, archived: boolean) {
+    return this.request<ApiProject>("v1/workspaces/" + encodeURIComponent(workspaceId) +
+      "/projects/" + encodeURIComponent(projectId) + "/archive", "PUT", {archived});
+  }
+  archiveTask(workspaceId: string, taskId: string, archived: boolean) {
+    return this.request<ApiTask>("v1/workspaces/" + encodeURIComponent(workspaceId) +
+      "/tasks/" + encodeURIComponent(taskId) + "/archive", "PUT", {archived});
+  }
   listMyTasks(workspaceId: string, limit = 100, offset = 0) {
     return this.request<ApiMyTask[]>("v1/workspaces/" + encodeURIComponent(workspaceId) +
       "/my-tasks?limit=" + encodeURIComponent(limit) + "&offset=" + encodeURIComponent(offset));
@@ -201,9 +210,9 @@ export class AutonomousApiClient {
     return this.request<ApiWorkspaceMember[]>("v1/workspaces/" + encodeURIComponent(workspaceId) +
       "/projects/" + encodeURIComponent(projectId) + "/task-assignees");
   }
-  listTasks(workspaceId: string, projectId: string) {
+  listTasks(workspaceId: string, projectId: string, includeArchived = false) {
     return this.request<ApiTask[]>("v1/workspaces/" + encodeURIComponent(workspaceId) +
-      "/tasks?project_id=" + encodeURIComponent(projectId));
+      "/tasks?project_id=" + encodeURIComponent(projectId) + "&include_archived=" + includeArchived);
   }
   createTask(workspaceId: string, projectId: string, title: string) {
     return this.createTaskWithDetails(workspaceId, {project_id: projectId, title});
@@ -229,8 +238,8 @@ export class AutonomousApiClient {
   listClients(workspaceId: string, companyId: string) {
     return this.request<ApiClient[]>("v1/workspaces/" + encodeURIComponent(workspaceId) + "/clients?company_id=" + encodeURIComponent(companyId));
   }
-  listProjects(workspaceId: string, companyId: string) {
-    return this.request<ApiProject[]>("v1/workspaces/" + encodeURIComponent(workspaceId) + "/projects?company_id=" + encodeURIComponent(companyId));
+  listProjects(workspaceId: string, companyId: string, includeArchived = false) {
+    return this.request<ApiProject[]>("v1/workspaces/" + encodeURIComponent(workspaceId) + "/projects?company_id=" + encodeURIComponent(companyId) + "&include_archived=" + includeArchived);
   }
   listMissions(workspaceId: string, companyId: string) {
     return this.request<ApiMission[]>("v1/workspaces/" + encodeURIComponent(workspaceId) + "/missions?company_id=" + encodeURIComponent(companyId));

@@ -31,6 +31,7 @@ export function CollaborationConsole() {
   const [workspaceId, setWorkspaceId] = useState("");
   const [companies, setCompanies] = useState<ApiCompany[]>([]);
   const [projects, setProjects] = useState<ApiProject[]>([]);
+  const [showArchived, setShowArchived] = useState(false);
   const [members, setMembers] = useState<ApiWorkspaceMember[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState("");
   const [shares, setShares] = useState<ApiProjectMember[]>([]);
@@ -74,6 +75,8 @@ export function CollaborationConsole() {
   // The API remains authoritative: a workspace editor may have a project-only
   // viewer grant. Any denied write is displayed as an error, never saved locally.
   const mayRequestWrite = isOwner || activeWorkspace?.role === "editor";
+  const visibleProjects = projects.filter(p => showArchived || !p.archived_at);
+  const visibleTasks = tasks.filter(t => showArchived || !t.archived_at);
   const selected = projects.find(p => p.id === selectedProjectId);
   const selectedDetails = selected && projectDetails?.project_id === selected.id ? projectDetails : null;
 
@@ -152,9 +155,9 @@ export function CollaborationConsole() {
     try {
       const [companyRows, sharedRows] = await Promise.all([
         api.listCompanies(workspaceId),
-        api.listSharedProjects(workspaceId),
+        api.listSharedProjects(workspaceId, true),
       ]);
-      const byCompany = await Promise.all(companyRows.map(c => api.listProjects(workspaceId, c.id)));
+      const byCompany = await Promise.all(companyRows.map(c => api.listProjects(workspaceId, c.id, true)));
       const memberRows = isOwner ? await api.listWorkspaceMembers(workspaceId) : [];
       if (!current()) return;
       const merged = new Map<string, ApiProject>();
@@ -188,7 +191,7 @@ export function CollaborationConsole() {
     const current = () => matches() && request === taskRequest.current;
     try {
       const [rows, grants, details, eligible] = await Promise.all([
-        api.listTasks(workspaceId, selectedProjectId),
+        api.listTasks(workspaceId, selectedProjectId, true),
         isOwner ? api.listProjectMembers(workspaceId, selectedProjectId) : Promise.resolve([]),
         api.getProjectDetails(workspaceId, selectedProjectId),
         isOwner ? api.listTaskAssignees(workspaceId, selectedProjectId) : Promise.resolve([]),
@@ -308,18 +311,19 @@ export function CollaborationConsole() {
             }}>
             {workspaces.map(w => <option key={w.id} value={w.id}>{w.name} · {w.role}</option>)}
           </select>
-          <div className="collab-section-title">Tus proyectos <span>{projects.length}</span></div>
+          <div className="collab-section-title">Tus proyectos <span>{visibleProjects.length}</span></div>
+          <label><input type="checkbox" checked={showArchived} onChange={e => setShowArchived(e.target.checked)}/> Mostrar archivados</label>
           {loading && <p className="collab-muted">Sincronizando…</p>}
-          {projects.map(p => (
+          {visibleProjects.map(p => (
             <button key={p.id} className={"collab-project" + (selectedProjectId === p.id ? " active" : "")}
               disabled={busy || loading || selectedProjectId === p.id} onClick={() => {
                 scope.current.project = p.id; taskRequest.current++;
                 setTasks([]); setAssignees([]); setShares([]); setProjectDetails(null); setTaskName(""); setSelectedProjectId(p.id);
               }}>
-              <strong>{p.name}</strong><small>{companies.find(c => c.id === p.company_id)?.name || "Proyecto compartido"}</small>
+              <strong>{p.name}{p.archived_at ? " · Archivado" : ""}</strong><small>{companies.find(c => c.id === p.company_id)?.name || "Proyecto compartido"}</small>
             </button>
           ))}
-          {!projects.length && !loading && <p className="collab-muted">Todavía no tienes proyectos asignados.</p>}
+          {!visibleProjects.length && !loading && <p className="collab-muted">Todavía no tienes proyectos asignados.</p>}
         </aside>
 
         <section className="collab-main">
@@ -395,6 +399,11 @@ export function CollaborationConsole() {
               {selected && <div className="collab-panel">
                 <span className="collab-eyebrow">PROYECTO</span><h2>{selected.name}</h2>
                 <p>{selected.description || "Sin descripción."}</p>
+                {selected.archived_at && <p role="status">Proyecto archivado. Se conserva su información.</p>}
+                {isOwner && <button className="collab-ghost" disabled={busy || loading} onClick={() => void perform(async () => {
+                  await liveApi.archiveProject(workspaceId, selected.id, !selected.archived_at);
+                  await refreshProjects();
+                })}>{selected.archived_at ? "Restaurar proyecto" : "Archivar proyecto"}</button>}
                 <p>Etapa: {selected.stage} · Prioridad: {selected.priority} · Entrega: {selected.due_date || "Sin fecha"}</p>
                 <button className="collab-ghost" disabled={busy || loading} onClick={() => void perform(async () => {
                   await refreshProjects(); await refreshSelected();
@@ -455,8 +464,9 @@ export function CollaborationConsole() {
                     <button disabled={busy || loading}>Guardar brief y notas</button>
                   </form> : <><p>{selectedDetails.brief || "Sin brief"}</p><p>{selectedDetails.notes || "Sin notas"}</p></>}
                 </div>}
-                <div className="collab-section-title">Tareas <span>{tasks.length}</span></div>
-                {tasks.map(t => mayRequestWrite ? <form className="collab-form" key={t.id + ":" + t.updated_at} onSubmit={e => {
+                <div className="collab-section-title">Tareas <span>{visibleTasks.length}</span></div>
+                {isOwner && visibleTasks.map(t => <div className="collab-task" key={"archive:" + t.id}><span>{t.title}{t.archived_at ? " · Archivada" : ""}</span><button className="collab-ghost" disabled={busy || loading} onClick={() => void perform(async () => { await liveApi.archiveTask(workspaceId,t.id,!t.archived_at); await refreshSelected(); })}>{t.archived_at ? "Restaurar" : "Archivar"}</button></div>)}
+                {visibleTasks.map(t => mayRequestWrite ? <form className="collab-form" key={t.id + ":" + t.updated_at} onSubmit={e => {
                   e.preventDefault();
                   const data = new FormData(e.currentTarget);
                   const title = String(data.get("title") || "").trim();
