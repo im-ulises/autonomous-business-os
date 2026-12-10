@@ -80,3 +80,22 @@ client flow remain blockers.
 
 References: https://supabase.com/docs/guides/auth/oauth-server/oauth-flows
 and https://supabase.com/docs/guides/auth/oauth-server/token-security .
+
+## Internal read-only delegation prototype
+
+A separate gateway assertion signed by its own RSA key binds the verified
+user UUID to an exact GET route and raw query, has a distinct issuer and API
+audience and expires in at most 30 seconds (never after the source grant).
+The native reader only calls the configured HTTPS origin, refuses redirects,
+and bounds responses. FastAPI accepts the assertion only if the explicitly
+configured MCP_DELEGATION_ENABLED flag is true and the pinned public key
+verifies it. It sets the same Principal subject and still checks normal
+workspace/company/project ACLs. Write authorization is explicitly denied.
+The signer is a privileged service: a compromised key can impersonate users
+for these reads. Keep it isolated, restrict network and secret access, rotate
+it, and independently review the trust boundary before enabling it. No key or
+enable flag is provisioned by this change. The existing browser audience is
+unchanged. Short-lived read assertions can be replayed for the exact same
+request within their lifetime; real grant revocation, rate limits and audit
+of gateway activity remain required. No authorization-server or token exchange
+claim is made. The native gateway is not mounted or deployed.
